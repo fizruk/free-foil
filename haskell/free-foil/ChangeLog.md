@@ -8,6 +8,7 @@ Breaking changes:
 
 - `substitute`, `substituteRefreshed`, `substitutePattern`, `refreshAST`, `alphaEquivRefreshed` and the `RelMonad Name (AST binder sig)` instance require `BindPayload (Payload binder) (AST binder sig)`. For a concrete binder without payloads it is solved by the instance for `NoPayload`, with nothing to write. Code that is generic in the binder carries the constraint, as it carries `CoSinkable binder`.
 - `supportOf`, `supportOfScopedAST`, `freeVarsOf`, `freeVarsOfScopedAST`, `unsinkAST`, the functions that restrict a term to its support, and `freeVarsOfAnnotated` require `PayloadSupport (Payload binder)`, solved in the same way.
+- `relocateConstants` and `localsOf` require `Payload binder ~ NoPayload`. They copy patterns or collect their binders without visiting terms inside them. Keep such terms in the signature, as in the MLTT example.
 
 Fixes:
 

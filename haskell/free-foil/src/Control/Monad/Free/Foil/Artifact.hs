@@ -7,14 +7,21 @@
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeOperators       #-}
+-- The NoPayload constraint justifies copying the pattern by coercion.
+{-# OPTIONS_GHC -Wno-redundant-constraints #-}
 -- | Serialisation support for checked units: stored terms, spelling tables,
 -- name-range metadata, and relocation.
 --
--- The machinery here assumes only that a unit's /interned constants/ and its
--- /locals/ (the names its binders bind) occupy disjoint name ranges, and it
--- checks that assumption from the recorded metadata rather than taking it on
--- faith. A stored term is then meaningful verbatim: a local keeps its raw id,
+-- A unit's /interned constants/ and its /locals/ (the names its binders
+-- bind) must occupy disjoint name ranges.
+-- We check the recorded ranges against each other. A local keeps its raw id,
 -- and a constant is resolved through a spelling table on load.
+--
+-- 'localsOf' and 'relocateConstants' require patterns without scoped payloads.
+-- For example, a telescope of module parameters can be discharged into
+-- ordinary abstractions before storage, with each domain in the signature
+-- and only its binder in the pattern.
 --
 -- One policy that provides the disjointness globally and by construction is
 -- to keep constants below zero and locals at or above, which is what the
@@ -166,10 +173,12 @@ termSpellings display t = Map.fromList
 
 -- | The names a term's binders bind: what a unit's locals range covers.
 -- Note that 'supportOf' cannot see them, since they are bound and not free.
+-- A term in a pattern could bind further locals of its own, which
+-- 'getNameBinders' would miss.
 --
 -- @since 0.4.0
 localsOf
-  :: (Bifoldable sig, HasNameBinders binder)
+  :: (Bifoldable sig, HasNameBinders binder, Payload binder ~ NoPayload)
   => AST binder sig n -> [RawName]
 localsOf = \case
   Var _    -> []
@@ -313,6 +322,10 @@ constantRelocation (StoredLayout old locals) (NameRange newLo _) table globals =
 -- which is sound only for inclusions, whereas this walk carries an arbitrary
 -- map through.
 --
+-- A pattern must have no scoped payloads. For example, in @λ(x : A). x@
+-- with @A@ stored in the pattern, copying the pattern would keep the old
+-- id of @A@ even if that constant moved.
+--
 -- The invariant that lets the walk ignore the binders is the disjointness
 -- the recorded layout certifies: every name in the map's domain is a
 -- constant, and a binder binds locals, so no binder can shadow a name in
@@ -327,7 +340,7 @@ constantRelocation (StoredLayout old locals) (NameRange newLo _) table globals =
 --
 -- @since 0.4.0
 relocateConstants
-  :: forall binder sig n n'. Bifunctor sig
+  :: forall binder sig n n'. (Bifunctor sig, Payload binder ~ NoPayload)
   => NameMap n (Name n') -> AST binder sig n -> AST binder sig n'
 relocateConstants (NameMap moved) = walk
   where
