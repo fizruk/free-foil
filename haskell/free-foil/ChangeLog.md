@@ -19,6 +19,10 @@ New:
 - `withSubstitutedPattern`, `refreshBinder` and `freshBinder`, for calling `withMappedPattern` with a substitution.
 - `BindPayload`, the class of payloads a map of names applies to, with instances for `NoPayload` and `AST binder sig`. A payload that is a term is substituted into with `substitute` (`substitutePayload`), which on the normalisation benchmark with typed binders takes 0.95–0.97 of the time of `rbind`.
 
+Performance:
+
+- The `zipMatchWithK` that `deriveZipMatchK` and `mkFreeFoil` generate is `INLINE`, like their `zipMatchFoldK`, and so are those of `Sum` and `Product`. At a call site with known mappings, `zipMatchWith2` then compiles to a `case` on the two values that builds only the result, instead of calling the instance's method with the mappings as closures.
+
 # 0.6.1 — 2026-10-27
 
 This release lets `substitute`, `alphaEquiv` and `unsafeEqAST` specialise in client code, and fixes problems found by an audit of the documentation. One of the fixes changes the types of `unsinkAST` and `nameSetSubsetOfScope`, described first.
