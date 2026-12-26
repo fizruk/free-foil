@@ -147,6 +147,33 @@ spec = do
             resultsOf (checkModule (stripeRange (StripeIndex 1)) envP mQ)
               `shouldBe` [EnteredModule "Q", Defined "q" []]
 
+  describe "an import used only in a module parameter type" $ do
+    -- Discharge puts A in the domain of a Pi. The value binds x under
+    -- the same local id whether or not A moves.
+    let types = oneModule (sourceLines ["module Types", "def A : 𝕌 := 𝟙"])
+        client = oneModule (sourceLines
+          ["module Client (x : A)", "import Types", "def k : 𝟙 → 𝟙 := λ _ ⇒ x"])
+        stored = artifactsOf [types, client]
+        imported = stored Map.! "Types"
+        cached = stored Map.! "Client"
+        range = stripeRange (StripeIndex 1)
+        checkAt i = do
+          let target = stripeRange (StripeIndex i)
+              checked = checkModule target emptyEnv types
+              current = makeArtifact "Types" target (artifactSource imported) [] checked
+              imports = [("Types", artifactHash current)]
+              Foil.NameRange lo _ = target
+          withCheckedModule checked $ \_ env _ -> do
+            let save = makeArtifact "Client" range (artifactSource cached) imports
+                fresh = checkModule range env client
+                expected = save fresh
+                loaded = loadArtifact (Map.fromList imports) range env cached
+            succeeded (resultsOf fresh) `shouldBe` True
+            artifactSpellings expected `shouldBe` Map.singleton lo "A"
+            fmap save loaded `shouldBe` Right expected
+    it "agrees with a fresh check when A keeps its name" $ checkAt 0
+    it "agrees with a fresh check when A moves" $ checkAt 7
+
   describe "canonical across worlds" $ do
     it "produces the same artifact whatever else was checked around it" $
       -- 'art "S"' comes from the sequential run, where Q was in scope when S
