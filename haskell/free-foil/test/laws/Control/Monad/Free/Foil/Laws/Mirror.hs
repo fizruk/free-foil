@@ -188,4 +188,4 @@ mirrorSpec m verdict = do
           forAllShrinkShow (genSubstCase sg k1 k2) shrinkSubstCase (showSubstCase sg) $
             \(SubstCase i o1 o2 s1 s2 t) -> withCtx o1 $ \scope1 -> withCtx o2 $ \scope2 ->
               p i scope1 scope2
-                (mapSubst from (substValue s1)) (mapSubst from (substValue s2)) (from t)
+                (mapSubstEntries from (substValue s1)) (mapSubstEntries from (substValue s2)) (from t)
