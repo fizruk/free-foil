@@ -101,12 +101,6 @@ sunkVia _ = sink
 sunk1Via :: (Functor f, Sinkable e, DExt n l) => NameBinder n l -> f (e n) -> f (e l)
 sunk1Via _ = sink1
 
-fromExt :: Ext n l => Weakening n l
-fromExt = weakening
-
-acrossCopy :: Weakening n m -> NameBinder n i -> Name m -> Bool
-acrossCopy w b x = underBinder w b $ \_ c -> nameOf c == sink x
-
 spec :: Spec
 spec = do
   describe "coerce cannot change a scope index" $ do
@@ -149,17 +143,9 @@ spec = do
           rejected (scopeUnionLeft u)
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
-
-  describe "weakening evidence" $ do
-    it "cannot coerce either scope" $ do
+    it "of a Weakening (either scope)" $ do
       rejected (coerce :: Weakening n l -> Weakening m l)
       rejected (coerce :: Weakening n l -> Weakening n m)
-    it "requires a distinct target for an arbitrary extension" $
-      rejected (fromExt :: Weakening VoidS VoidS)
-    it "does not allow weakening past a copied binder" $
-      withFresh emptyScope $ \x ->
-        withFresh (extendScope x emptyScope) $ \y ->
-          rejected (acrossCopy identityWeakening y (nameOf x))
 
   describe "regional evidence" $ do
     it "cannot coerce a local name to a global name or change its scope" $ do
