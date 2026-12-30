@@ -97,11 +97,17 @@ mkCoSinkableFoilPattern
 mkCoSinkableFoilPattern nameT patternT = do
   TyConI (DataD _ctx _name patternTVars _kind patternCons _deriv) <- reify patternT
 
+  let binds (_, PeelConT ty _) = ty == nameT || ty == patternT
+      binds _ = False
+      mapped (NormalC con fields) = mappedPatternClause (mkName ("Foil" ++ nameBase con)) (map binds fields)
+      mapped _ = fail "mkCoSinkableFoilPattern requires normal constructors"
+  mappedClauses <- mapM mapped patternCons
   let pat = PeelConT foilPatternT (map (VarT . tvarName) patternTVars)
   return
     [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) pat)
         [ noPayloadEquation pat
         , FunD 'Foil.coSinkabilityProof (map clausePattern patternCons)
+        , FunD 'Foil.withMappedPattern mappedClauses
         , FunD 'Foil.withPattern (map clauseWithPattern patternCons)
         , FunD 'Foil.nameBinderListOf (map clauseNameBinderListOf patternCons) ]
     ]
@@ -230,6 +236,7 @@ deriveCoSinkable patternT = do
     else do
       fields <- concat <$> mapM (patternConFields patternT) cons
       coSinkClauses <- mapM patternCoSinkabilityProofClause fields
+      mappedClauses <- mapM (\(con, sorts) -> mappedPatternClause con (map isBindingField sorts)) fields
       withPatClauses <- mapM patternWithPatternClause fields
       listClauses <- mapM patternNameBinderListOfClause fields
       -- A pattern that nests itself has a recursive 'Control.Monad.Foil.withPattern', which
@@ -241,6 +248,7 @@ deriveCoSinkable patternT = do
         [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) pat)
             ([ noPayloadEquation pat
              , FunD 'Foil.coSinkabilityProof coSinkClauses
+             , FunD 'Foil.withMappedPattern mappedClauses
              , FunD 'Foil.withPattern withPatClauses
              , FunD 'Foil.nameBinderListOf listClauses
              ] ++ inline)
