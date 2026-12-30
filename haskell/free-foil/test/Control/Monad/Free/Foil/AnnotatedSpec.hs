@@ -10,8 +10,7 @@
 {-# LANGUAGE UndecidableInstances  #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
--- | Annotated syntax: one 'AnnSig' serving two annotations with opposite matching
--- behaviour, and the 'Bifoldable' asymmetry that α-equivalence relies on.
+-- | Matching and scope restriction for annotated terms.
 module Control.Monad.Free.Foil.AnnotatedSpec (spec) where
 
 import           Data.Bifunctor.TH
@@ -104,8 +103,6 @@ spec = do
 
   describe "an annotation that holds a term (a type)" $ do
     it "is ignored when matching: terms differing only in their types are alpha-equivalent" $
-      -- The property a dependent typechecker needs. It works because Bifoldable
-      -- skips the annotation, so alphaEquiv never walks into it.
       alphaEquiv Foil.emptyScope (typed Nothing) (typed (Just (typed Nothing)))
         `shouldBe` True
 
@@ -121,19 +118,30 @@ spec = do
         (typed (Just (error "annotation forced")))
         `shouldBe` True
 
-  describe "freeVarsOfAnnotated" $
-    it "sees a variable that freeVarsOf misses, because it occurs in an annotation" $
+  describe "scope restriction" $ do
+    it "keeps a variable used only in the annotation" $
       Foil.withFresh Foil.emptyScope $ \outer ->
-        case Foil.assertDistinct outer of
-          Foil.Distinct ->
-            let x = Var (Foil.nameOf outer)                      -- free at this scope
-                scope = Foil.extendScope outer Foil.emptyScope
-             in Foil.withFresh scope $ \inner ->
-                  case Foil.assertDistinct inner of
-                    Foil.Distinct ->
-                      -- \y. y, annotated with a type that mentions x
-                      let node = AnnNode (TypeOf (Just x))
-                                   (LamSig (ScopedAST inner (Var (Foil.nameOf inner))))
-                       in do
-                            freeVarsOf node `shouldBe` []
-                            length (freeVarsOfAnnotated node) `shouldBe` 1
+        Foil.withFresh (Foil.extendScope outer Foil.emptyScope) $ \inner ->
+          let x = Foil.nameOf outer
+              node = AnnNode (TypeOf (Just (Var x)))
+                       (LamSig (ScopedAST inner (Var (Foil.nameOf inner))))
+           in do
+                freeVarsOfAnnotated node `shouldBe` [x]
+                fmap (const ()) (unsinkAST Foil.emptyScope node) `shouldBe` Nothing
+                freeVarsOf node `shouldBe` [x]
+
+    it "can drop an unused name when the annotation is closed" $
+      Foil.withFresh Foil.emptyScope $ \outer ->
+        let weaken :: Foil.DExt Foil.VoidS n => Foil.NameBinder Foil.VoidS n -> Typed n
+            weaken _ = Foil.sink (typed (Just (typed Nothing)))
+            node = weaken outer
+         in fmap (const ()) (unsinkAST Foil.emptyScope node) `shouldBe` Just ()
+
+    it "lists repeated occurrences but counts each name once in the support" $
+      Foil.withFresh Foil.emptyScope $ \outer ->
+        let x = Foil.nameOf outer
+            app :: Foil.Name n -> Typed n
+            app v = AnnNode (TypeOf (Just (Var v))) (AppSig (Var v) (Var v))
+         in do
+              freeVarsOfAnnotated (app x) `shouldBe` [x, x, x]
+              freeVarsOf (app x) `shouldBe` [x]
