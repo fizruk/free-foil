@@ -6,6 +6,8 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `alphaEquiv`, `alphaEquivScoped`, `alphaEquivEnv`, `alphaEquivScopedEnv`, and `bindPairs` now require `MatchPattern` instead of `UnifiablePattern`. For a pattern without payloads using the generic unification default, add `instance MatchPattern MyPattern`. If fields matter for comparison, implement `matchUnder` as in `Telescope`. Keep `UnifiablePattern` for unification and `alphaEquivRefreshed`.
+- Instances of `AlphaEquiv` must implement `alphaEquivUnder`. Use `correspond` to compare names and `pairBinders` to extend the correspondence. The default `alphaEquivIn` starts with `identity` in the common outer scope.
 - `addNameBinder` and `popNameBinder` now require a `FreshBinder`. Deleting a shadowing entry lost the outer binding and made `lookupName` fail.
   - For a stored `NameBinder`, replace `addNameBinder b value env` with `insertNameBinder b value env`. Keep `env` for use after leaving the body. If you need to distinguish the cases, `classifyBinder scope b` gives either `Fresh f` for `addNameBinder` and `popNameBinder`, or `Shadows h` for `shadowNameBinder`. In the latter case `shadowedName h` identifies the hidden variable in `env`.
 - `withFreshBinder` now passes a `FreshBinder` to its continuation. Use `binderOf` to recover the `NameBinder`. The type of `withFresh` is unchanged.
@@ -16,6 +18,7 @@ Breaking changes:
 
 Fixes:
 
+- `alphaEquiv` follows outer binders when comparing types in nested telescopes. It used to reject a consistent renaming of `λ(A₀ : U). λ(x₂ : A₀). x₂` to `λ(A₁ : U). λ(x₂ : A₁). x₂`. It could also accept different types if the names in them had the same integer.
 - `supportOf`, and everything built on it, count the names that occur in the payloads of binders. They took the support of a scoped term from its body alone, so `unsinkAST` could restrict a term past a name that only a binder's type uses.
 - `substitute`, `substituteRefreshed` and `rbind` substitute into the payloads of binders. They entered binders with `withRefreshedPattern` (and `withFreshPattern`, `withRefreshedPattern'`), which move a payload along the binders alone, so a payload kept the names the substitution maps: substituting `b` for `a` in `λ(x : a). x` left `a` in the annotation.
 
