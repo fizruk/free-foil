@@ -6,6 +6,7 @@
 module Control.Monad.Foil.NameMapSpec (spec) where
 
 import           Data.Foldable                  (toList)
+import           Data.Maybe                     (isNothing)
 import           Test.Hspec
 
 import qualified Control.Monad.Foil              as Foil
@@ -80,6 +81,43 @@ spec = do
                   toList extended `shouldBe` "xy"
                   Foil.lookupName x (Foil.popNameBinder y extended) `shouldBe` 'x'
           _ -> expectationFailure "expected two lambdas"
+
+  describe "checkFreshPattern" $ do
+    it "rejects a repeated id even when the outer scope is empty" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        case Foil.sink identity of
+          LamE y _ -> do
+            let pair = Foil.NameBinderListCons x (Foil.NameBinderListCons y Foil.NameBinderListEmpty)
+            isNothing (Foil.checkFreshPattern Foil.emptyScope pair) `shouldBe` True
+            isNothing (Foil.checkFreshPattern (Foil.extendScope x Foil.emptyScope) y) `shouldBe` True
+          _ -> expectationFailure "expected the identity"
+
+    it "pops two fresh steps above a shadow without losing the visible entry" $
+      Foil.withFresh Foil.emptyScope $ \a ->
+        let outer = Foil.insertNameBinder a 'a' Foil.emptyNameMap
+        in case Foil.sink identity of
+          LamE x (Var v) ->
+            let base = Foil.insertNameBinder x 'x' outer
+                scope = Foil.nameMapToScope base
+            in Foil.withFreshBinder scope $ \y ->
+              Foil.withFreshBinder (Foil.extendScope (Foil.binderOf y) scope) $ \z ->
+                let pair = Foil.NameBinderListCons (Foil.binderOf y)
+                             (Foil.NameBinderListCons (Foil.binderOf z) Foil.NameBinderListEmpty)
+                in case Foil.checkFreshPattern scope pair of
+                  Nothing -> expectationFailure "both steps are fresh"
+                  Just fresh -> do
+                    let inner = Foil.addNameBinders (Foil.patternOf fresh) "yz" base
+                        restored = Foil.popNameBinders fresh inner
+                    toList inner `shouldBe` "xyz"
+                    toList restored `shouldBe` "x"
+                    Foil.lookupName v restored `shouldBe` 'x'
+          _ -> expectationFailure "expected the identity"
+
+    it "preserves the outer scope for an empty pattern" $
+      case Foil.checkFreshPattern Foil.emptyScope Foil.NameBinderListEmpty of
+        Nothing -> expectationFailure "no steps to check"
+        Just fresh -> Foil.withFreshPatternExt fresh $
+          toList (Foil.popNameBinders fresh Foil.emptyNameMap) `shouldBe` ""
 
   describe "snocNameBinderList" $
     it "adds a binder to the innermost position" $
