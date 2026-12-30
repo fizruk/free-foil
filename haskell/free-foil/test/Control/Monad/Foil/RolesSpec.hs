@@ -139,6 +139,10 @@ spec = do
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
 
+  describe "leaving a binder in a name map" $
+    it "rejects popNameBinder on an arbitrary binder" $
+      rejected (popNameBinder :: NameBinder n l -> NameMap l Char -> NameMap n Char)
+
   describe "scope changes that remain possible" $ do
     it "sink moves a name to an extended scope" $
       withFresh emptyScope $ \x ->
