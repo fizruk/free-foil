@@ -2995,6 +2995,13 @@ class InjectName (e :: S -> Type) where
   -- @since 0.0.1
   injectName :: Name n -> e n
 
+-- | A 'Substitution' of names represents a renaming. 'lookupSubst'
+-- returns the original name for every id without an explicit entry.
+--
+-- @since 0.7.0
+instance InjectName Name where
+  injectName = id
+
 -- | Relative monads, restricted to types indexed by scopes in kind 'S'.
 --
 -- @since 0.0.1
