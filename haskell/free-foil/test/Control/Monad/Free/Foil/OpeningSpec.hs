@@ -90,17 +90,18 @@ binderSpec = describe "withOpenedBinder" $ do
 -- A small instance of the dependent context in Renata Shakirova and
 -- Nikolai Kudasov's free-foil-NBE example. Types here are variables.
 newtype Value n = Value (Name n)
-data Context i o = Context (Substitution Expr i o) (NameMap o (Maybe Id)) [Maybe Id]
+data Context i o = Context (Substitution Expr i o) (NameMap o (Maybe (Name o))) [Maybe Id]
 
 assume
   :: (Distinct o, DExt o l)
-  => Scope o -> Context i o -> String -> Name i -> FreshBinder o l
+  => Scope o -> Context i o -> String -> Expr i -> FreshBinder o l
   -> (forall e. (Sinkable e, InjectName e) => Substitution e i o -> Substitution e j l)
   -> (Value o, Context j l)
-assume _ (Context env types seen) _ ty fresh extend =
-  case lookupSubst env ty of
-    Var v -> (Value v, Context (extend env) (addNameBinder fresh (Just (nameId v)) types)
-                                (lookupName v types : seen))
+assume s (Context env types seen) _ ty fresh extend =
+  case substitute s env ty of
+    Var v ->
+      let types' = addNameBinder fresh (Just (sink v)) (fmap (fmap sink) types)
+      in (Value v, Context (extend env) types' (fmap nameId (lookupName v types) : seen))
     _ -> error "expected a variable type"
 
 telescopeSpec :: Spec
@@ -113,14 +114,14 @@ telescopeSpec = describe "withOpenedTelescope" $ do
           let s = extendScope b emptyScope
               env = addSubst voidSubst a (Var (nameOf b))
               ctx = Context env (insertNameBinder b Nothing emptyNameMap) []
-              tel = TelescopeCons "x" (nameOf a) x (TelescopeCons "y" (nameOf x) y TelescopeEmpty)
+              tel = TelescopeCons "x" (Var (nameOf a)) x (TelescopeCons "y" (Var (nameOf x)) y TelescopeEmpty)
           in withOpenedTelescope s ctx assume tel $ \fresh inner (Context env' types seen) extend ->
             case (patternOf fresh, lookupSubst env' (nameOf y), lookupSubst (extend env) (nameOf y)) of
               (TelescopeCons "x" (Value t) u (TelescopeCons "y" (Value d) w TelescopeEmpty), Var v, Var z) -> do
                 t `shouldBe` nameOf b
                 d `shouldBe` nameOf u
                 seen `shouldBe` [Just (nameId t), Nothing]
-                lookupName v types `shouldBe` Just (nameId d)
+                fmap nameId (lookupName v types) `shouldBe` Just (nameId d)
                 (v == nameOf w, z == v, member v inner) `shouldBe` (True, True, True)
                 (nameId t, nameId d, nameId v) `shouldBe` (1, 2, 3)
               _ -> expectationFailure "expected two declarations and two variables"
