@@ -29,6 +29,7 @@ import           Data.Bifunctor
 import           Test.Hspec
 
 import qualified Control.Monad.Foil      as Foil
+import           Control.Monad.Foil.Restriction (restrictTo, restrictToAll)
 import           Control.Monad.Free.Foil
 
 -- | Untyped λ-calculus: the smallest signature with a binder in it.
@@ -153,6 +154,28 @@ spec = do
     it "reports each free variable once, in ascending order" $
       withTwo (\_ x y -> support (app (app (var y) (var x)) (var y)))
         `shouldBe` [0, 1]
+
+  describe "restriction with missing names" $ do
+    it "reports both free names, ignoring repeated occurrences" $
+      withTwo $ \_ x y -> do
+        let term = app (var y) (app (var x) (var y))
+        case (restrictTo Foil.emptyScope term, restrictToAll Foil.emptyScope term) of
+          (Left one, Left missing) -> do
+            one `shouldSatisfy` (`elem` [x, y])
+            Foil.nameSetToList missing `shouldBe` [x, y]
+          _ -> expectationFailure "both names are missing"
+
+    it "drops an outer name shadowed by a stored binder" $
+      withOne $ \(_ :: Foil.Scope n) _ ->
+        let term = Foil.sink (lam Foil.emptyScope (const var)) :: Lam n
+        in case (term, restrictTo Foil.emptyScope term) of
+          (Node (LamSig scoped), Right closed) -> do
+            support closed `shouldBe` []
+            Foil.nameSetToList (supportOf scoped) `shouldBe` []
+            case restrictToAll Foil.emptyScope scoped of
+              Right (ScopedAST b (Var v)) -> v `shouldBe` Foil.nameOf b
+              _ -> expectationFailure "expected the closed identity"
+          _ -> expectationFailure "expected a lambda"
 
   describe "unsinkAST" $ do
     it "restricts a term that does not use what was dropped" $

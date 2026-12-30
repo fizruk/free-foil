@@ -31,6 +31,7 @@ import           Data.Bifoldable                 (Bifoldable (..))
 
 import qualified Control.Monad.Foil              as Foil
 import           Control.Monad.Foil.Relative     (RelMonad (..))
+import           Control.Monad.Foil.Restriction  (restrictToAll)
 import           Control.Monad.Foil.Telescope    (Telescope (..), telescopePayloads)
 import           Control.Monad.Free.Foil
 import           Control.Monad.Free.Foil.Example (ExprF (..), pattern AppE, pattern LamE)
@@ -140,6 +141,9 @@ spec = describe "a substitution reaches the payloads of binders" $ do
             Foil.nameId v `shouldBe` Foil.nameId (Foil.nameOf a)
             (freeVarsOf term, isNothing (unsinkAST Foil.emptyScope term))
               `shouldBe` ([Foil.nameOf a], True)
+            case restrictToAll Foil.emptyScope term of
+              Left missing -> Foil.nameSetToList missing `shouldBe` [Foil.nameOf a]
+              Right _ -> expectationFailure "lost the free name in the type"
           _ -> expectationFailure "expected the identity"
 
     it "freeVarsOf" $
