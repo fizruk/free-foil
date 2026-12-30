@@ -164,10 +164,9 @@ shadowedName (UnsafeShadowingBinder binder) = UnsafeName (nameId (nameOf binder)
 --
 -- @since 0.7.0
 withFreshExt :: Distinct n => FreshBinder n l -> (DExt n l => r) -> r
--- Force the witness before supplying evidence. Neither assertion inspects it.
+-- FreshBinder is a newtype. Force it before using the certificate.
 withFreshExt (UnsafeFreshBinder binder) k = binder `seq`
-  case (assertExt binder, assertDistinct binder) of
-    (Ext, Distinct) -> k
+  withFreshPatternExt (UnsafeFreshPattern binder) k
 
 -- | An empty scope (without any names).
 --
@@ -2813,13 +2812,11 @@ withFreshNameBinderListIn
 withFreshNameBinderListIn range xs0 scope0 nameMap0 cont =
     go xs0 scope0 NameBinderListEmpty nameMap0 cont
   where
-    go :: forall i r'. Distinct i
+    go :: forall i r'. DExt n i
        => [a] -> Scope i -> NameBinderList n i -> NameMap i a
        -> (forall l. DExt n l => Scope l -> NameBinderList n l -> NameMap l a -> r')
        -> r'
-    go [] scope binders nameMap cont' =
-      case (assertDistinct binders, assertExt binders) of
-        (Distinct, Ext) -> cont' scope binders nameMap
+    go [] scope binders nameMap cont' = cont' scope binders nameMap
     go (x:xs) scope binders nameMap cont' =
       withFreshIn range scope $ \binder ->
         go xs
