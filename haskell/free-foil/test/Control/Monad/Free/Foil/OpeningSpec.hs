@@ -1,11 +1,12 @@
-{-# LANGUAGE DataKinds #-}
-{-# LANGUAGE GADTs     #-}
+{-# LANGUAGE DataKinds  #-}
+{-# LANGUAGE GADTs      #-}
+{-# LANGUAGE RankNTypes #-}
 
 -- | Opening a binder in Nikolai Kudasov's untyped λ-calculus example.
 module Control.Monad.Free.Foil.OpeningSpec (spec) where
 
 import           Control.Monad.Foil
-import           Control.Monad.Foil.Telescope (Telescope (..))
+import           Control.Monad.Foil.Telescope (Telescope (..), withOpenedTelescope)
 import           Control.Monad.Free.Foil
 import           Control.Monad.Free.Foil.Example
 import           Test.Hspec
@@ -16,6 +17,7 @@ ident = withFresh emptyScope $ \x -> ScopedAST x (Var (nameOf x))
 spec :: Spec
 spec = do
   binderSpec
+  telescopeSpec
   it "withOpenedNames separates repeated ids and extends two environments" $
     withFresh emptyScope $ \x ->
       case sink ident of
@@ -84,3 +86,55 @@ binderSpec = describe "withOpenedBinder" $ do
       withFresh (extendScope z emptyScope) $ \x ->
         withOpenedBinder emptyScope x $ \fresh _ _ ->
           nameId (nameOf (binderOf fresh)) `shouldBe` nameId (nameOf x)
+
+-- A small instance of the dependent context in Renata Shakirova and
+-- Nikolai Kudasov's free-foil-NBE example. Types here are variables.
+newtype Value n = Value (Name n)
+data Context i o = Context (Substitution Expr i o) (NameMap o (Maybe Id)) [Maybe Id]
+
+assume
+  :: (Distinct o, DExt o l)
+  => Scope o -> Context i o -> String -> Name i -> FreshBinder o l
+  -> (forall e. (Sinkable e, InjectName e) => Substitution e i o -> Substitution e j l)
+  -> (Value o, Context j l)
+assume _ (Context env types seen) _ ty fresh extend =
+  case lookupSubst env ty of
+    Var v -> (Value v, Context (extend env) (addNameBinder fresh (Just (nameId v)) types)
+                                (lookupName v types : seen))
+    _ -> error "expected a variable type"
+
+telescopeSpec :: Spec
+telescopeSpec = describe "withOpenedTelescope" $ do
+  it "uses the first assumption to interpret the second type" $
+    withFresh emptyScope $ \a ->
+      let outer = extendScope a emptyScope
+      in withFresh outer $ \x -> withFresh (extendScope x outer) $ \y ->
+        withFreshIn (NameRange 1 1) emptyScope $ \b ->
+          let s = extendScope b emptyScope
+              env = addSubst voidSubst a (Var (nameOf b))
+              ctx = Context env (insertNameBinder b Nothing emptyNameMap) []
+              tel = TelescopeCons "x" (nameOf a) x (TelescopeCons "y" (nameOf x) y TelescopeEmpty)
+          in withOpenedTelescope s ctx assume tel $ \fresh inner (Context env' types seen) extend ->
+            case (patternOf fresh, lookupSubst env' (nameOf y), lookupSubst (extend env) (nameOf y)) of
+              (TelescopeCons "x" (Value t) u (TelescopeCons "y" (Value d) w TelescopeEmpty), Var v, Var z) -> do
+                t `shouldBe` nameOf b
+                d `shouldBe` nameOf u
+                seen `shouldBe` [Just (nameId t), Nothing]
+                lookupName v types `shouldBe` Just (nameId d)
+                (v == nameOf w, z == v, member v inner) `shouldBe` (True, True, True)
+                (nameId t, nameId d, nameId v) `shouldBe` (1, 2, 3)
+              _ -> expectationFailure "expected two declarations and two variables"
+
+  it "leaves the state and substitution alone for an empty telescope" $
+    withFresh emptyScope $ \a ->
+      let s = extendScope a emptyScope
+          env0 = addSubst voidSubst a (Var (nameOf a))
+          ctx = Context env0 (insertNameBinder a Nothing emptyNameMap) []
+      in withOpenedTelescope s ctx assume TelescopeEmpty $ \fresh inner end extend ->
+        case (patternOf fresh, end) of
+          (TelescopeEmpty, Context env _ seen) -> do
+            seen `shouldBe` []
+            case (lookupSubst env (nameOf a), lookupSubst (extend env0) (nameOf a)) of
+              (Var v, Var w) -> (v == nameOf a, w == v, member v inner) `shouldBe` (True, True, True)
+              _ -> expectationFailure "expected two variables"
+          _ -> expectationFailure "expected an empty telescope"
