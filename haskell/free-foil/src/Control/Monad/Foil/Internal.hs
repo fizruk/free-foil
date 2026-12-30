@@ -1202,6 +1202,7 @@ fromNameBindersList = UnsafeNameBinders . IntSet.fromList . go
     go (NameBinderListCons binder binders) = nameId (nameOf binder) : go binders
 
 instance CoSinkable NameBinders where
+  type Payload NameBinders = NoPayload
   coSinkabilityProof _rename (UnsafeNameBinders names) cont =
     cont unsafeCoerce (UnsafeNameBinders names)
 
@@ -1212,6 +1213,7 @@ instance CoSinkable NameBinders where
   nameBinderListOf = nameBindersList
 
 instance CoSinkable NameBinderList where
+  type Payload NameBinderList = NoPayload
   coSinkabilityProof rename NameBinderListEmpty cont = cont rename NameBinderListEmpty
   coSinkabilityProof rename (NameBinderListCons binder binders) cont =
     coSinkabilityProof rename binder $ \rename' binder' ->
@@ -1264,6 +1266,7 @@ absurd2 :: V2 n l -> a
 absurd2 v2 = case v2 of {}
 
 instance CoSinkable V2 where
+  type Payload V2 = NoPayload
   coSinkabilityProof _ v2 _ = absurd2 v2
   withPattern _ _ _ _ v2 _ = absurd2 v2
   nameBinderListOf = absurd2
@@ -1277,6 +1280,7 @@ data U2 (n :: S) (l :: S) where
   U2 :: U2 n n  -- ^ Wildcard patten does not modify the scope.
 
 instance CoSinkable U2 where
+  type Payload U2 = NoPayload
   coSinkabilityProof rename U2 cont = cont rename U2
   withPattern _withBinder unit _combine scope U2 cont = cont unit U2 scope
   nameBinderListOf U2 = NameBinderListEmpty
@@ -1942,12 +1946,19 @@ class CoSinkable (pattern :: S -> S -> Type) where
   {-# INLINE nameBinderListOf #-}
 
   -- | The fields of a pattern indexed by its own scope, such as the type of
-  -- each step of a telescope. A pattern without them takes the default,
-  -- 'NoPayload'.
+  -- each step of a telescope. Declare this type even when using the
+  -- generic defaults for all the methods. For example, if neither the
+  -- pattern nor any of its subpatterns has scoped fields, write
+  --
+  -- > instance CoSinkable MyPattern where
+  -- >   type Payload MyPattern = NoPayload
+  --
+  -- A label such as @Maybe String@ is independent of the scope.
+  -- For a scoped field, implement 'withMappedPattern' and 'foldrPattern'
+  -- so that both visit it in the scope where it occurs.
   --
   -- @since 0.7.0
   type Payload pattern :: S -> Type
-  type Payload pattern = NoPayload
 
   -- | Rebuild a pattern in an ambient scope through a map of the names
   -- outside it, such as a renaming, a substitution or an environment.
@@ -2261,10 +2272,10 @@ transportUnderBinder transport binder binder'
 -- pattern is refreshed to @x1@, a later payload @λx1. x0@ becomes @λx2. x1@,
 -- and choosing @x2@ needs the ambient scope.
 --
--- The whole recipe for a payload-carrying pattern, at a telescope of labelled
--- steps:
+-- For a telescope of labelled steps, 'withPattern' uses the transport as follows.
 --
 -- > instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
+-- >   type Payload (Telescope label e) = e
 -- >   withPattern withBinder unit comp = go verbatimTransport
 -- >     where
 -- >       go _transport scope TelescopeEmpty cont = cont unit TelescopeEmpty scope
@@ -2338,6 +2349,7 @@ nameBinderListOfViaWithPattern pat = withPattern
   (\(WithNameBinderList f) _ _ -> f NameBinderListEmpty)
 
 instance CoSinkable NameBinder where
+  type Payload NameBinder = NoPayload
   coSinkabilityProof _rename (UnsafeNameBinder name) cont =
     cont unsafeCoerce (UnsafeNameBinder name)
 
@@ -3157,6 +3169,7 @@ gunsafeWithPatternViaHasNameBinders withBinder id_ comp_ scope pat cont =
 -- instance that takes the generic default of 'withPattern' can use it:
 --
 -- > instance CoSinkable MyPattern where
+-- >   type Payload MyPattern = NoPayload
 -- >   nameBinderListOf = gnameBinderListOf
 --
 -- @since 0.6.0

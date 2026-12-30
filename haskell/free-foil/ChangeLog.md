@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- Declare `Payload` in every hand-written `CoSinkable` instance, including generic ones. For a pattern of names, enable `TypeFamilies` and write `instance CoSinkable Pat where type Payload Pat = NoPayload`. If the pattern or a subpattern contains scoped fields, declare their type and implement `withMappedPattern` and `foldrPattern` as in `Telescope`.
 - Enable `TypeFamilies` for `deriveCoSinkable`, `mkCoSinkableFoilPattern`, `mkInstancesFoil`, and `mkFreeFoil`. The generated instances declare `NoPayload`. If a nested pattern has scoped fields (e.g. a telescope), write the instance by hand and delegate `withMappedPattern` and `foldrPattern` to it. Previously substitution and support skipped these fields.
 - `alphaEquiv`, `alphaEquivScoped`, `alphaEquivEnv`, `alphaEquivScopedEnv`, and `bindPairs` now require `MatchPattern` instead of `UnifiablePattern`. For a pattern without payloads using the generic unification default, add `instance MatchPattern MyPattern`. If fields matter for comparison, implement `matchUnder` as in `Telescope`. Keep `UnifiablePattern` for unification and `alphaEquivRefreshed`.
 - Instances of `AlphaEquiv` must implement `alphaEquivUnder`. Use `correspond` to compare names and `pairBinders` to extend the correspondence. The default `alphaEquivIn` starts with `identity` in the common outer scope.
@@ -26,7 +27,7 @@ Fixes:
 New:
 
 - `withScoped` opens a `ScopedAST NameBinder sig` under a fresh binder, renaming bound occurrences when necessary. Use `withOpenedBinder` to extend a substitution and visit the original body instead.
-- `Payload`, an associated type of `CoSinkable`: the fields of a pattern indexed by its own scope. It defaults to `NoPayload`.
+- `Payload`, an associated type of `CoSinkable`: the fields of a pattern indexed by its own scope. Use `NoPayload` for patterns without such fields.
 - `withMappedPattern`, a method of `CoSinkable`: rebuild a pattern through a map of the names outside it (a renaming, a substitution or an environment), mapping each payload with the map reached before its binder. The default, for patterns without payloads, refreshes the binders as `withRefreshedPattern` does and costs the same. `Telescope` implements it.
 - `withSubstitutedPattern`, `refreshBinder` and `freshBinder`, for calling `withMappedPattern` with a substitution.
 - `foldrPattern`, a method of `CoSinkable`, visits each field in its own scope. For a typed binder, replace the `foldMapPayloads` method with `foldrPattern field bind (Typed ty x) z = field ty (bind x z)`. Patterns without payloads can use the default. The derived `foldMapPayloads` folds just the fields. Use `foldrTelescope` when you also need the labels.
