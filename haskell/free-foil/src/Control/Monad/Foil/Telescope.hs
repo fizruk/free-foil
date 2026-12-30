@@ -23,7 +23,16 @@
 -- argument. A client instantiates the labels and payloads to its own types.
 -- To close a declaration over the fields it uses, apply 'closeOverTelescope'
 -- and then 'withThinnedNameBinderList'.
-module Control.Monad.Foil.Telescope where
+module Control.Monad.Foil.Telescope
+  ( Telescope (..)
+  , foldrTelescope
+  , telescopePayloads
+  , payloadsAgree
+  , Param (..)
+  , telescopeParams
+  , telescopeBinders
+  , closeOverTelescope
+  ) where
 
 import           Control.Monad.Foil.Internal
 import           Data.Coerce                 (coerce)
@@ -48,6 +57,24 @@ data Telescope label e n l where
     -> NameBinder n i          -- ^ The binder it introduces.
     -> Telescope label e i l        -- ^ The steps after it.
     -> Telescope label e n l
+
+-- Rebuild a telescope by processing a declaration in its own prefix.
+-- Both the payload and the state for the next declaration can use the
+-- same result, for instance the evaluated type of the current variable.
+walkTelescope
+  :: Distinct o
+  => (forall x x' y r'. Distinct y
+      => Scope y -> m x y -> label -> a x -> NameBinder x x'
+      -> (forall y'. DExt y y' => b y -> NameBinder y y' -> Scope y' -> m x' y' -> r')
+      -> r')
+  -> Scope o -> m i o -> Telescope label a i j
+  -> (forall l. DExt o l => m j l -> Telescope label b o l -> Scope l -> r)
+  -> r
+walkTelescope _ scope m TelescopeEmpty k = k m TelescopeEmpty scope
+walkTelescope step scope m (TelescopeCons label a x rest) k =
+  step scope m label a x $ \b x' s m' ->
+    walkTelescope step s m' rest $ \end out s' ->
+      k end (TelescopeCons label b x' out) s'
 
 -- | A telescope is a pattern, so the foil's own machinery walks it.
 --
@@ -123,19 +150,10 @@ instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
     -> Telescope label e n l
     -> (forall o'. DExt o o' => m l o' -> Telescope label e o o' -> Scope o' -> r)
     -> r
-  withMappedPattern refresh extend _sinkMap mapPayload = go
-    where
-      go :: forall n' l' o' r'. Distinct o'
-         => Scope o'
-         -> m n' o'
-         -> Telescope label e n' l'
-         -> (forall o''. DExt o' o'' => m l' o'' -> Telescope label e o' o'' -> Scope o'' -> r')
-         -> r'
-      go scope m TelescopeEmpty cont = cont m TelescopeEmpty scope
-      go scope m (TelescopeCons label payload binder rest) cont =
-        refresh scope binder $ \binder' ->
-          go (extendScope binder' scope) (extend m binder binder') rest $ \m' rest' scope'' ->
-            cont m' (TelescopeCons label (mapPayload scope m payload) binder' rest') scope''
+  withMappedPattern refresh extend _sinkMap mapPayload =
+    walkTelescope $ \scope m _ ty x k ->
+      refresh scope x $ \x' ->
+        k (mapPayload scope m ty) x' (extendScope x' scope) (extend m x x')
 
   foldrPattern field bind = foldrTelescope (\_ ty b z -> field ty (bind b z))
 
