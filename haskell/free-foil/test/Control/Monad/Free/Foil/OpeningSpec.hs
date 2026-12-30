@@ -9,6 +9,7 @@ import           Control.Monad.Foil
 import           Control.Monad.Foil.Telescope (Telescope (..), withOpenedTelescope)
 import           Control.Monad.Free.Foil
 import           Control.Monad.Free.Foil.Example
+import           Data.Functor.Compose         (Compose (..))
 import           Test.Hspec
 
 ident :: ScopedAST NameBinder ExprF VoidS
@@ -100,7 +101,7 @@ assume
 assume s (Context env types seen) _ ty fresh extend =
   case substitute s env ty of
     Var v ->
-      let types' = addNameBinder fresh (Just (sink v)) (fmap (fmap sink) types)
+      let types' = addNameBinder fresh (Just (sink v)) (getCompose (sink1 (Compose types)))
       in (Value v, Context (extend env) types' (fmap nameId (lookupName v types) : seen))
     _ -> error "expected a variable type"
 

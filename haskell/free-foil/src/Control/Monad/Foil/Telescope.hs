@@ -166,7 +166,7 @@ instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
 --
 -- > step s (Context env types) _ ty fresh extend =
 -- >   let v = eval s env ty
--- >   in (v, Context (extend env) (addNameBinder fresh (sink v) (fmap sink types)))
+-- >   in (v, Context (extend env) (addNameBinder fresh (sink v) (sink1 types)))
 --
 -- The continuation can extend another substitution using the same
 -- binders. This use of two environments follows Renata Shakirova and
