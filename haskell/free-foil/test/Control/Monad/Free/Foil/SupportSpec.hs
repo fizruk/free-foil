@@ -113,7 +113,9 @@ binderNames (Foil.NameBinderListCons binder binders) =
 -- | Thin a chain down to the binders whose identifiers pass a test.
 thinnedBy
   :: (Int -> Bool) -> Foil.NameBinderList Foil.VoidS l -> Foil.NameSet l -> [Int]
-thinnedBy p chain names = Foil.withThinnedNameBinderList keep chain binderNames
+thinnedBy p chain names = case Foil.checkFreshPattern Foil.emptyScope chain of
+  Nothing -> error "expected a fresh chain"
+  Just fresh -> Foil.withThinnedNameBinderList keep fresh binderNames
   where
     keep = Foil.nameSetFromList
       [x | x <- Foil.nameSetToList names, p (Foil.nameId x)]
@@ -176,6 +178,16 @@ spec = do
         `shouldBe` (1, [1], False)
 
   describe "withThinnedNameBinderList" $ do
+    it "rejects a binder that shadows the base before thinning" $
+      withOne $ \scope _ ->
+        case Foil.sink (lam Foil.emptyScope (\_ x -> var (Foil.nameOf x))) of
+          Node (LamSig (ScopedAST x _)) ->
+            let chain = Foil.NameBinderListCons x Foil.NameBinderListEmpty
+            in case Foil.checkFreshPattern scope chain of
+              Nothing -> pure ()
+              Just _ -> expectationFailure "accepted a shadowing binder"
+          _ -> expectationFailure "expected a lambda"
+
     it "keeps exactly the binders in the set, in order" $
       withThree (thinnedBy (/= 1)) `shouldBe` [0, 2]
 

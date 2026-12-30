@@ -183,6 +183,10 @@ spec = do
     it "cannot coerce a stored binder to either witness" $ do
       rejected (coerce :: NameBinder n l -> FreshBinder n l)
       rejected (coerce :: NameBinder n l -> ShadowingBinder n l)
+    it "rejects thinning a raw binder list" $
+      withFresh emptyScope $ \x ->
+        rejected (withThinnedNameBinderList (nameSetSingleton (nameOf x))
+          (NameBinderListCons x NameBinderListEmpty) (const ()))
     it "cannot forge a fresh pattern or change its scopes" $ do
       rejected (coerce :: NameBinderList n l -> FreshPattern NameBinderList n l)
       rejected (coerce :: FreshPattern NameBinderList n l -> FreshPattern NameBinderList m l)
