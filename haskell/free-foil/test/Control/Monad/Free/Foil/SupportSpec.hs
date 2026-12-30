@@ -180,13 +180,26 @@ spec = do
   describe "withThinnedNameBinderList" $ do
     it "rejects a binder that shadows the base before thinning" $
       withOne $ \scope _ ->
-        case Foil.sink (lam Foil.emptyScope (\_ x -> var (Foil.nameOf x))) of
+        case Foil.sink (lam Foil.emptyScope (const var)) of
           Node (LamSig (ScopedAST x _)) ->
             let chain = Foil.NameBinderListCons x Foil.NameBinderListEmpty
             in case Foil.checkFreshPattern scope chain of
               Nothing -> pure ()
               Just _ -> expectationFailure "accepted a shadowing binder"
           _ -> expectationFailure "expected a lambda"
+
+    it "preserves an outer reference when a middle binder is omitted" $
+      withOne $ \scope a ->
+        Foil.withFresh scope $ \x ->
+          Foil.withFresh (Foil.extendScope x scope) $ \y ->
+            let chain = Foil.NameBinderListCons x
+                      (Foil.NameBinderListCons y Foil.NameBinderListEmpty)
+                keep = Foil.nameSetSingleton (Foil.nameOf y)
+            in case Foil.checkFreshPattern scope chain of
+              Nothing -> expectationFailure "expected a fresh chain"
+              Just fresh -> Foil.withThinnedNameBinderList keep fresh $ \bs -> do
+                binderNames bs `shouldBe` [2]
+                Foil.unsinkNamePattern bs (Foil.sink a) `shouldBe` Just a
 
     it "keeps exactly the binders in the set, in order" $
       withThree (thinnedBy (/= 1)) `shouldBe` [0, 2]
