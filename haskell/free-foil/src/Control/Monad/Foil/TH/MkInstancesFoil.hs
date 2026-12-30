@@ -87,6 +87,7 @@ mkInstancesFoil termT nameT scopeT patternT = do
 -- 'Control.Monad.Foil.TH.MkFoilData.mkFoilPattern' generates from a raw
 -- pattern type, given the raw types of identifiers and patterns.
 -- 'deriveCoSinkable' takes the scope-safe pattern type itself.
+-- Both generators declare t'Foil.NoPayload' and require @TypeFamilies@.
 --
 -- Up to 0.5.0, this was 'deriveCoSinkable'.
 --
@@ -98,9 +99,11 @@ mkCoSinkableFoilPattern
 mkCoSinkableFoilPattern nameT patternT = do
   TyConI (DataD _ctx _name patternTVars _kind patternCons _deriv) <- reify patternT
 
+  let pat = PeelConT foilPatternT (map (VarT . tvarName) patternTVars)
   return
-    [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) (PeelConT foilPatternT (map (VarT . tvarName) patternTVars)))
-        [ FunD 'Foil.coSinkabilityProof (map clausePattern patternCons)
+    [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) pat)
+        [ noPayloadEquation pat
+        , FunD 'Foil.coSinkabilityProof (map clausePattern patternCons)
         , FunD 'Foil.withPattern (map clauseWithPattern patternCons)
         , FunD 'Foil.nameBinderListOf (map clauseNameBinderListOf patternCons) ]
     ]
@@ -188,7 +191,7 @@ mkCoSinkableFoilPattern nameT patternT = do
         go i scope' rename' p ((_bang, PeelConT tyName _tyParams) : conParams)
           | tyName == nameT || tyName == patternT =
               AppE
-                (foldl AppE (VarE 'Foil.withPattern) [VarE withNameBinder, VarE id', VarE comp, VarE scope', VarE xi])
+                (foldl AppE (VarE 'Foil.withPattern) [VarE withNameBinder, VarE id', VarE comp, VarE scope', namesOnly xi])
                 (LamE [VarP renamei, VarP xi', VarP scopei]
                   (go (i + 1) scopei (foldl AppE (VarE comp) [rename', VarE renamei]) (AppE p (VarE xi')) conParams))
           where
@@ -210,9 +213,11 @@ mkCoSinkableFoilPattern nameT patternT = do
 -- >
 -- > deriveCoSinkable ''Pat
 --
--- A field is a t'Control.Monad.Foil.NameBinder', a nested pattern, or a payload that
--- mentions no scope. A payload indexed by a scope needs a hand-written
--- instance (see 'Control.Monad.Foil.transportPayload').
+-- Enable @TypeFamilies@ for the generated t'Foil.Payload' equation.
+-- Fields may be binders, nested patterns with t'Foil.NoPayload', or
+-- scope-independent data. For example, a wrapper around a telescope
+-- must implement 'Foil.withMappedPattern' and 'Foil.foldrPattern' by
+-- hand so that substitution and support visit the types in the telescope.
 --
 -- @since 0.6.0
 deriveCoSinkable :: Name -> Q [Dec]
@@ -233,9 +238,11 @@ deriveCoSinkable patternT = do
       -- cannot inline.
       let recursive = or [ h == ConT patternT | (_, sorts) <- fields, PatternNested h <- sorts ]
           inline = [ PragmaD (InlineP 'Foil.withPattern Inline FunLike AllPhases) | not recursive ]
+          pat = PeelConT patternT (map VarT (take (length params - 2) params))
       return
-        [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) (foldl AppT (ConT patternT) (map VarT (take (length params - 2) params))))
-            ([ FunD 'Foil.coSinkabilityProof coSinkClauses
+        [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) pat)
+            ([ noPayloadEquation pat
+             , FunD 'Foil.coSinkabilityProof coSinkClauses
              , FunD 'Foil.withPattern withPatClauses
              , FunD 'Foil.nameBinderListOf listClauses
              ] ++ inline)
@@ -361,7 +368,7 @@ patternWithPatternClause (conName, sorts) = do
                      body)
           _ ->
             VarE 'Foil.withPattern `AppE` VarE withBinder `AppE` VarE unit_
-              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` VarE x
+              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` namesOnly x
               `AppE` LamE [VarP f, VarP x', VarP scopeNext] body
   body <- go scope Nothing (zip sorts xs) id
   return (Clause
