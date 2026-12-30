@@ -48,18 +48,43 @@ instance Sinkable Env
 sunkVia :: (Sinkable e, DExt n l) => NameBinder n l -> e n -> e l
 sunkVia _ = sink
 
+via :: DExt n l => NameBinder n l -> Weakening n l
+via _ = weakening
+
 spec :: Spec
-spec = describe "a record of sinkable fields" $
-  it "derives Sinkable and sinks whole, contents untouched" $
-    withFresh emptyScope $ \binder ->
-      let x = nameOf binder
-          env = Env 7 [x] (Map.singleton "f" (Var x)) (Just (Var x, Var x)) [("x", x)]
-       in withFresh (extendScope binder emptyScope) $ \binder2 -> do
-            let env' = sunkVia binder2 env   -- one coercion for the whole record
-            envDepth env' `shouldBe` 7
-            map nameId (envNames env') `shouldBe` [nameId x]
-            Map.keys (envTable env') `shouldBe` ["f"]
-            [nameId y | (_, y) <- envSpelled env'] `shouldBe` [nameId x]
-            case envGoal env' of
-              Just (Var a, Var b) -> (nameId a, nameId b) `shouldBe` (nameId x, nameId x)
-              _                   -> expectationFailure "the goal lost its shape"
+spec = do
+  describe "weakening" $ do
+    it "preserves the id through identity and composition" $
+      withFresh emptyScope $ \x ->
+        let s = extendScope x emptyScope in
+        withFresh s $ \y ->
+          withFresh (extendScope y s) $ \z -> do
+            let w = composeWeakening (via y) (via z)
+                a = nameOf x
+            weakenName identityWeakening a `shouldBe` a
+            weakenName w a `shouldBe` weakenName (via z) (weakenName (via y) a)
+            nameId (weakenName w a) `shouldBe` nameId a
+    it "keeps both occurrences when a copied binder shadows a target name" $
+      withFresh emptyScope $ \x ->
+        let s = extendScope x emptyScope in
+        withFresh s $ \y ->
+          withFresh s $ \z ->
+            underBinder (via z) y $ \w y' -> do
+              nameId (nameOf y') `shouldBe` nameId (nameOf z)
+              weakenName w (nameOf y) `shouldBe` nameOf y'
+              nameId (weakenName w (sunkVia y (nameOf x))) `shouldBe` nameId (nameOf x)
+
+  describe "a record of sinkable fields" $
+    it "derives Sinkable and sinks whole, contents untouched" $
+      withFresh emptyScope $ \binder ->
+        let x = nameOf binder
+            env = Env 7 [x] (Map.singleton "f" (Var x)) (Just (Var x, Var x)) [("x", x)]
+         in withFresh (extendScope binder emptyScope) $ \binder2 -> do
+              let env' = sunkVia binder2 env   -- one coercion for the whole record
+              envDepth env' `shouldBe` 7
+              map nameId (envNames env') `shouldBe` [nameId x]
+              Map.keys (envTable env') `shouldBe` ["f"]
+              [nameId y | (_, y) <- envSpelled env'] `shouldBe` [nameId x]
+              case envGoal env' of
+                Just (Var a, Var b) -> (nameId a, nameId b) `shouldBe` (nameId x, nameId x)
+                _                   -> expectationFailure "the goal lost its shape"
