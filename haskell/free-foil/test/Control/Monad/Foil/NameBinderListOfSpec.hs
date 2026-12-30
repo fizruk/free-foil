@@ -17,6 +17,7 @@
 -- type binds two names in one constructor, next to a payload.
 module Control.Monad.Foil.NameBinderListOfSpec (spec) where
 
+import           Control.Exception       (evaluate)
 import           Test.Hspec
 import           Test.QuickCheck
 
@@ -65,8 +66,29 @@ instance Foil.HasNameBinders GenericPattern
 instance Foil.CoSinkable GenericPattern where
   type Payload GenericPattern = Foil.NoPayload
 
+-- An unevaluated binder cannot justify moving a name into the empty scope.
+escape :: forall n. Foil.Name n -> Foil.Name Foil.VoidS
+escape x = case Foil.assertExt (error "missing binder" :: Foil.NameBinder n Foil.VoidS) of
+  Foil.Ext -> Foil.sink x
+
 spec :: Spec
 spec = do
+  describe "assertExt" $ do
+    it "cannot move a fresh name into the empty scope with a missing binder" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        evaluate (Foil.nameId (escape (Foil.nameOf x))) `shouldThrow` errorCall "missing binder"
+
+    it "checks the last binder of a pattern" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        evaluate (Foil.assertExt (TwoPatternPair 0 x (error "missing second binder")))
+          `shouldThrow` errorCall "missing second binder"
+
+    it "does not force a payload to establish extension" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        Foil.withFresh (Foil.extendScope x Foil.emptyScope) $ \y ->
+          case Foil.assertExt (TwoPatternPair (error "payload forced") x y) of
+            Foil.Ext -> Foil.sink (Foil.nameOf x) `shouldNotBe` Foil.nameOf y
+
   describe "a pattern from mkCoSinkableFoilPattern" $
     coSinkableSpec rawPatternNames genRawPattern
   describe "a pattern from deriveCoSinkable" $
