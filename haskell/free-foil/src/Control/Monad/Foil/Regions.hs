@@ -1,8 +1,10 @@
 {-# LANGUAGE DataKinds       #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE KindSignatures  #-}
 {-# LANGUAGE MonoLocalBinds  #-}
 {-# LANGUAGE RankNTypes      #-}
 {-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE TypeOperators   #-}
 -- | Optional name regions following the MLTT example. Negative ids are
 -- global and non-negative ids are local. The sign of a global name says
 -- nothing about which declaration it denotes.
@@ -14,9 +16,11 @@ module Control.Monad.Foil.Regions (
   Region (..), In, GlobalName, LocalName, classify, forget, weaken,
   Fresh, forgetBinder, bound, withGlobal, withLocal,
   withOpenedLocal, withCommonLocalBinder,
+  withOpenedLocalNames, withOpenedLocalPattern,
 ) where
 
 import           Control.Applicative         ((<|>))
+import           Control.Monad               (join)
 import qualified Control.Monad.Foil.Internal as F
 
 -- | The two parts of the id space.
@@ -147,3 +151,61 @@ withCommonLocalBinder s x y k =
     in k fresh (F.extendScope (F.binderOf (forgetBinder fresh)) s)
          (F.addRename (F.sink F.identitySubst) x z)
          (F.addRename (F.sink F.identitySubst) y z)
+
+-- 'F.withMappedPattern' requires the allocator to return the continuation's
+-- result for any result type. Check for exhaustion first and use exactly
+-- the same ranges when rebuilding, in 'F.nameBinderListOf' order.
+localRange :: F.Scope o -> F.NameBinder i j -> F.NameRange
+localRange scope b
+  | i >= 0 && not (F.member x scope) = F.NameRange i i
+  | otherwise = F.fullNameRange
+  where
+    x = F.nameOf b
+    i = F.nameId x
+
+checkLocals :: F.Distinct o => F.Scope o -> F.NameBinderList i j -> Maybe ()
+checkLocals _ F.NameBinderListEmpty = Just ()
+checkLocals s (F.NameBinderListCons b bs) =
+  join $ F.tryWithFreshIn (localRange s b) s $ \y ->
+    checkLocals (F.extendScope y s) bs
+
+refreshLocal
+  :: F.Distinct o => F.Scope o -> F.NameBinder i j
+  -> (forall l. F.DExt o l => F.NameBinder o l -> a) -> a
+refreshLocal s b = F.withFreshIn (localRange s b) s
+
+-- | Open a pattern without scoped fields, keeping each non-negative id
+-- that is fresh after the preceding binders. Return 'Nothing' if any
+-- replacement would exhaust the local region.
+--
+-- @since 0.7.0
+withOpenedLocalNames
+  :: (F.Distinct o, F.CoSinkable p, F.Payload p ~ F.NoPayload)
+  => F.Scope o -> p i j
+  -> (forall l. F.DExt o l
+      => F.FreshPattern p o l -> F.Scope l
+      -> (forall e. (F.Sinkable e, F.InjectName e)
+          => F.Substitution e i o -> F.Substitution e j l)
+      -> a)
+  -> Maybe a
+withOpenedLocalNames s p k = do
+  checkLocals s (F.nameBinderListOf p)
+  pure (F.withOpenedNamesUsing refreshLocal s p k)
+
+-- | Open a pattern with local binders, mapping each scoped field under
+-- the preceding binders. In the scope of @a₀@, opening
+-- @(A₋₃ : a₀) (x₁ : A₋₃)@ gives @(A₁ : a₀) (x₂ : A₁)@.
+-- On exhaustion return 'Nothing' before mapping any fields.
+--
+-- @since 0.7.0
+withOpenedLocalPattern
+  :: (F.Distinct o, F.CoSinkable p, F.Sinkable e, F.InjectName e)
+  => F.Scope o -> F.Substitution e i o
+  -> (forall x y. F.Distinct y => F.Scope y -> F.Substitution e x y -> F.Payload p x -> F.Payload p y)
+  -> p i j
+  -> (forall l. F.DExt o l => F.FreshPattern p o l -> F.Scope l -> F.Substitution e j l -> a)
+  -> Maybe a
+withOpenedLocalPattern s env field p k = do
+  checkLocals s (F.nameBinderListOf p)
+  pure $ F.withMappedPattern refreshLocal F.extendSubstitution F.sink field s env p $
+    \env' out inner -> k (F.UnsafeFreshPattern out) inner env'
