@@ -62,7 +62,8 @@ data GenericPattern (n :: Foil.S) (l :: Foil.S) where
 deriveGenericK ''GenericPattern
 instance Foil.SinkableK GenericPattern
 instance Foil.HasNameBinders GenericPattern
-instance Foil.CoSinkable GenericPattern
+instance Foil.CoSinkable GenericPattern where
+  type Payload GenericPattern = Foil.NoPayload
 
 spec :: Spec
 spec = do

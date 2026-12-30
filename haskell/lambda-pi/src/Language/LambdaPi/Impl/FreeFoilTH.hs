@@ -89,7 +89,8 @@ mkFoilPattern ''Raw.VarIdent ''Raw.Pattern'
 deriveGenericK ''FoilPattern'
 instance Foil.SinkableK (FoilPattern' a)
 instance Foil.HasNameBinders (FoilPattern' a)
-instance Foil.CoSinkable (FoilPattern' a)
+instance Foil.CoSinkable (FoilPattern' a) where
+  type Payload (FoilPattern' a) = Foil.NoPayload
 mkToFoilPattern ''Raw.VarIdent ''Raw.Pattern'
 mkFromFoilPattern ''Raw.VarIdent ''Raw.Pattern'
 

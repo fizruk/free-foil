@@ -67,7 +67,8 @@ instance SinkableK (FoilPattern' a)
 instance HasNameBinders (FoilPattern' a)
 
 instance Sinkable (FoilTerm' a)
-instance CoSinkable (FoilPattern' a)
+instance CoSinkable (FoilPattern' a) where
+  type Payload (FoilPattern' a) = NoPayload
 
 -- ** Conversion from raw to scope-safe AST
 mkToFoil ''Raw.Term' ''Raw.VarIdent ''Raw.ScopedTerm' ''Raw.Pattern'
