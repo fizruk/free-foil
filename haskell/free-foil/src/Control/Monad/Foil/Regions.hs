@@ -19,6 +19,9 @@ module Control.Monad.Foil.Regions (
   withOpenedLocal, withCommonLocalBinder,
   withOpenedLocalNames, withOpenedLocalPattern,
   withCommonLocalNames, withCommonLocalPatternBy,
+  -- * Substitutions that preserve globals
+  LocalSubst, identityLocalSubst, replaceLocal, weakenLocalSubst,
+  keepGlobal, forgetLocalSubst,
 ) where
 
 import           Control.Applicative         ((<|>))
@@ -250,3 +253,52 @@ withCommonLocalPatternBy
 withCommonLocalPatternBy check rename =
   F.withCommonPatternUsing (>= 0) check $ \s p k ->
     join (withOpenedLocalPattern s F.identitySubst rename p k)
+
+-- | A substitution that leaves global variables unchanged. A local
+-- variable may stand for any term, including a global variable.
+-- For example, substituting @x ↦ f@ in @g x@ gives @g f@ when @f@
+-- and @g@ are globals.
+--
+-- @since 0.7.0
+newtype LocalSubst e i o = LocalSubst (F.Substitution e i o)
+type role LocalSubst nominal nominal nominal
+
+-- | Leave every variable unchanged.
+--
+-- @since 0.7.0
+identityLocalSubst :: F.InjectName e => LocalSubst e i i
+identityLocalSubst = LocalSubst F.identitySubst
+
+-- | Replace a fresh local variable without evaluating its image.
+--
+-- @since 0.7.0
+replaceLocal :: LocalSubst e i o -> Fresh 'Local i j -> e o -> LocalSubst e j o
+replaceLocal (LocalSubst env) x = LocalSubst . F.addSubst env (F.binderOf (forgetBinder x))
+
+-- | Weaken the images into a larger output scope.
+--
+-- @since 0.7.0
+weakenLocalSubst :: (F.Sinkable e, F.DExt o l) => LocalSubst e i o -> LocalSubst e i l
+weakenLocalSubst (LocalSubst env) = LocalSubst (F.sink env)
+
+-- | Extend the input scope by a global already present in the output.
+-- For example, in the context @f, x, g@ we can substitute @x ↦ f@
+-- while keeping @g@ in the target context @f, g@.
+--
+-- Return 'Nothing' if the two ids differ. The caller must establish
+-- that the names refer to the same declaration.
+--
+-- @since 0.7.0
+keepGlobal
+  :: F.InjectName e => LocalSubst e i o -> Fresh 'Global i j -> GlobalName o
+  -> Maybe (LocalSubst e j o)
+keepGlobal (LocalSubst env) g y
+  | F.nameId (forget (bound g)) == F.nameId (forget y) =
+      Just (LocalSubst (F.addRename env (F.binderOf (forgetBinder g)) (forget y)))
+  | otherwise = Nothing
+
+-- | Apply a local substitution with the usual substitution operations.
+--
+-- @since 0.7.0
+forgetLocalSubst :: LocalSubst e i o -> F.Substitution e i o
+forgetLocalSubst (LocalSubst env) = env

@@ -1,14 +1,16 @@
 {-# LANGUAGE DataKinds        #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs            #-}
+{-# LANGUAGE PatternSynonyms  #-}
 -- | Local binders in the presence of negative ids, as in the MLTT example.
 module Control.Monad.Foil.RegionsSpec (spec) where
 
 import           Control.Monad.Foil
 import qualified Control.Monad.Foil.Regions      as R
 import           Control.Monad.Foil.Telescope    (Telescope (..))
-import           Control.Monad.Free.Foil         (AST (Var), ScopedAST (..))
-import           Control.Monad.Free.Foil.Example (ExprF)
+import           Control.Monad.Free.Foil         (AST (Var), ScopedAST (..), substitute)
+import           Control.Monad.Free.Foil.Example (pattern AppE, ExprF)
+import           Data.Maybe                      (fromMaybe, isNothing)
 import           Test.Hspec
 
 localId :: R.Fresh 'R.Local n l -> Id
@@ -162,3 +164,39 @@ spec = do
             `shouldBe` (Nothing :: Maybe ())
           R.withCommonLocalNames emptyScope pair pair (\_ _ _ _ -> error "exhaustion")
             `shouldBe` (Nothing :: Maybe ())
+
+  describe "local substitutions" $ do
+    it "replaces x with f and keeps the globals on either side of x" $
+      expectJust $ R.withGlobal (NameRange (-4) (-4)) emptyScope $ \f -> do
+        let outer = extendScope (binderOf (R.forgetBinder f)) emptyScope
+            global = R.forget (R.bound f)
+        expectJust $ R.withLocal outer $ \x -> do
+          let inner = extendScope (binderOf (R.forgetBinder x)) outer
+              env = R.replaceLocal R.identityLocalSubst x global
+          expectJust $ R.withGlobal (NameRange (-3) (-3)) inner $ \g ->
+            expectJust $ R.withGlobal (NameRange (-3) (-3)) outer $ \g' -> do
+              let target = R.bound g'
+                  wrong = R.weaken (R.bound f) `asTypeOf` target
+                  lifted = R.weakenLocalSubst env
+              isNothing (R.keepGlobal lifted g wrong) `shouldBe` True
+              case R.keepGlobal lifted g target of
+                Nothing -> expectationFailure "expected the same global id"
+                Just result -> do
+                  let rho = R.forgetLocalSubst result
+                      scope = extendScope (binderOf (R.forgetBinder g')) outer
+                      body = AppE (Var (R.forget (R.bound g))) (Var (sink (R.forget (R.bound x))))
+                      var :: Name n -> AST NameBinder ExprF n
+                      var = Var
+                  nameId (lookupSubst rho (sink global)) `shouldBe` (-4)
+                  case substitute scope (mapSubstEntries var rho) body of
+                    AppE (Var fun) (Var arg) -> (nameId fun, nameId arg) `shouldBe` (-3,-4)
+                    _ -> expectationFailure "expected g f"
+
+    it "does not force a local replacement when looking up a global" $
+      expectJust $ R.withGlobal (NameRange (-1) (-1)) emptyScope $ \f ->
+        expectJust $ R.withLocal (extendScope (binderOf (R.forgetBinder f)) emptyScope) $ \x ->
+          let env = R.replaceLocal R.identityLocalSubst x (error "unused replacement")
+              global = R.forget (R.bound f)
+          in lookupSubst (R.forgetLocalSubst env) (sink global) `shouldBe` global
+  where
+    expectJust = fromMaybe (expectationFailure "unexpected exhaustion")
