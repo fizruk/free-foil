@@ -25,6 +25,7 @@
 module Control.Monad.Free.Foil.SubstitutePayloadSpec (spec) where
 
 import           Test.Hspec
+import           Data.Maybe                      (isNothing)
 
 import           Data.Bifoldable                 (Bifoldable (..))
 
@@ -131,6 +132,21 @@ spec = describe "a substitution reaches the payloads of binders" $ do
         map render (telescopePayloads tele') `shouldBe` [render (Var b)]
 
   describe "the support of a term includes the payloads of its binders" $ do
+    it "keeps a in λ(x : a). x even when x shadows a" $
+      Foil.withFresh Foil.emptyScope $ \a ->
+        -- Weakening the closed identity preserves the id of x. The type
+        -- is outside its scope, even though a and x now have the same id.
+        let ident :: ScopedAST Foil.NameBinder ExprF Foil.VoidS
+            ident = Foil.withFresh Foil.emptyScope $ \x -> ScopedAST x (Var (Foil.nameOf x))
+        in case Foil.sink ident of
+          ScopedAST x (Var v) -> do
+            let tele = TelescopeCons () (var (Foil.nameOf a)) x TelescopeEmpty
+                term = LamE tele (Var v)
+            Foil.nameId v `shouldBe` Foil.nameId (Foil.nameOf a)
+            (freeVarsOf term, isNothing (unsinkAST Foil.emptyScope term))
+              `shouldBe` ([Foil.nameOf a], True)
+          _ -> expectationFailure "expected the identity"
+
     it "freeVarsOf" $
       Foil.withFresh Foil.emptyScope $ \a ->
         let scope = Foil.extendScope a Foil.emptyScope
