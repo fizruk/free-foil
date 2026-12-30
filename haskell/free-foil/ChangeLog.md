@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- Enable `TypeFamilies` for `deriveCoSinkable`, `mkCoSinkableFoilPattern`, `mkInstancesFoil`, and `mkFreeFoil`. The generated instances declare `NoPayload`. If a nested pattern has scoped fields (e.g. a telescope), write the instance by hand and delegate `withMappedPattern` and `foldrPattern` to it. Previously substitution and support skipped these fields.
 - `alphaEquiv`, `alphaEquivScoped`, `alphaEquivEnv`, `alphaEquivScopedEnv`, and `bindPairs` now require `MatchPattern` instead of `UnifiablePattern`. For a pattern without payloads using the generic unification default, add `instance MatchPattern MyPattern`. If fields matter for comparison, implement `matchUnder` as in `Telescope`. Keep `UnifiablePattern` for unification and `alphaEquivRefreshed`.
 - Instances of `AlphaEquiv` must implement `alphaEquivUnder`. Use `correspond` to compare names and `pairBinders` to extend the correspondence. The default `alphaEquivIn` starts with `identity` in the common outer scope.
 - `addNameBinder` and `popNameBinder` now require a `FreshBinder`. Deleting a shadowing entry lost the outer binding and made `lookupName` fail.

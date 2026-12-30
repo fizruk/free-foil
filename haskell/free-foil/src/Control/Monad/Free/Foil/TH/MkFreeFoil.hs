@@ -567,7 +567,7 @@ mkWithPatternClause config (rawConName, rawFieldTypes) = do
                      body)
           _ ->
             VarE 'Foil.withPattern `AppE` VarE withBinder `AppE` VarE unit_
-              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` VarE x
+              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` namesOnly x
               `AppE` LamE [VarP f, VarP x', VarP scopeNext] body
   body <- go scope Nothing (zip sorts xs) id
   return (Clause
@@ -991,7 +991,9 @@ defaultFreeFoilOptions = FreeFoilOptions
 -- constructor with exactly one field, and that field is an identifier or a
 -- nested pattern (e.g. @newtype Pattern = PatternVar VarIdent@). Such a
 -- pattern has the runtime representation of the field it wraps. Otherwise the
--- pattern type is @data@.
+-- pattern type is @data@. The generated t'Foil.CoSinkable' instance
+-- declares t'Foil.NoPayload' and requires @TypeFamilies@. Each nested
+-- pattern must also have t'Foil.NoPayload'.
 --
 -- Signatures are generated together with instances of 'Bitraversable',
 -- 'ZipMatchK' and 'ZipMatchFoldK'. Use 'mkFreeFoilWith' to control which instances are generated.
@@ -1095,7 +1097,8 @@ mkFreeFoilWith FreeFoilOptions{..} config@FreeFoilConfig{..} = checkSignatureIns
       listClauses <- mapM (mkNameBinderListOfClause config) flatCons
       return
         [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) bindingT)
-            [ FunD 'Foil.coSinkabilityProof coSinkClauses
+            [ noPayloadEquation bindingT
+            , FunD 'Foil.coSinkabilityProof coSinkClauses
             , FunD 'Foil.withPattern withPatClauses
             , FunD 'Foil.nameBinderListOf listClauses
             ]
