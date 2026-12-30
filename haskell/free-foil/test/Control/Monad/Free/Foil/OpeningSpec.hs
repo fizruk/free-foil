@@ -26,8 +26,8 @@ spec :: Spec
 spec = do
   it "distinguishes a free name from a bound occurrence with the same id" $
     withFresh emptyScope $ \a ->
-      let identity = lam emptyScope (\_ x -> Var (nameOf x))
-      in occurrences (AppE (Var (nameOf a)) (sink identity)) `shouldBe` [Left 0, Right 0]
+      let closedId = lam emptyScope (\_ x -> Var (nameOf x))
+      in occurrences (AppE (Var (nameOf a)) (sink closedId)) `shouldBe` [Left 0, Right 0]
 
   binderSpec
   commonBinderSpec
