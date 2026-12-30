@@ -103,9 +103,10 @@ genAlphaEquivExprs withRefreshed' scope1 scope2 names = sized go
 -- | Alter at most @n@ names in a given expression.
 -- The result contains the number of unused changes and a new expression.
 -- If the result contains the original number, then no changes took place.
-alterNames :: Distinct n => Scope n -> [Name n] -> Int -> Expr n -> Gen (Int, Expr n)
-alterNames scope names = go
+alterNames :: Scope n -> Int -> Expr n -> Gen (Int, Expr n)
+alterNames scope = go
   where
+    names = nameSetToList (scopeToNameSet scope)
     go n = \case
       t@(VarE x) -> elements $
         (n, t) : if n > 0 then [ (n - 1, VarE name) | name <- names, name /= x ] else []
@@ -113,16 +114,12 @@ alterNames scope names = go
         (m, l') <- go n l
         (k, r') <- go m r
         return (k, AppE l' r')
-      LamE x body ->
-        case (assertExt x, assertDistinct x) of
-          (Ext, Distinct) -> fmap (LamE x) <$>
-            alterNames (extendScopePattern x scope) (namesOfPattern x ++ sink1 names) n body
-      PiE x a b ->
-        case (assertExt x, assertDistinct x) of
-          (Ext, Distinct) -> do
-            (m, a') <- go n a
-            (k, b') <- alterNames (extendScopePattern x scope) (namesOfPattern x ++ sink1 names) m b
-            return (k, PiE x a' b')
+      LamE x body -> fmap (LamE x) <$>
+        alterNames (extendScopePattern x scope) n body
+      PiE x a b -> do
+        (m, a') <- go n a
+        (k, b') <- alterNames (extendScopePattern x scope) m b
+        return (k, PiE x a' b')
       PairE l r -> do
         (m, l') <- go n l
         (k, r') <- go m r
@@ -152,7 +149,7 @@ instance Show AlphaEquivPair where
 instance Arbitrary AlphaEquivPair where
   arbitrary = do
     (t, t') <- genAlphaEquivExprs withRefreshed emptyScope emptyScope []
-    (n, alt) <- alterNames emptyScope [] 1 t
+    (n, alt) <- alterNames emptyScope 1 t
     return (AlphaEquivPair (n == 1) alt t')
 
   -- cannot shrink non-equivalent pair
@@ -211,6 +208,10 @@ withShadowingLambdas cont =
 
 spec :: Spec
 spec = do
+  it "has no other visible name to substitute in a shadowing identity" $
+    withShadowingLambdas $ \scope shadowing _ _ ->
+      forAll (fst <$> alterNames scope 1 shadowing) (=== 1)
+
   describe "α-equivalence" $ do
     it "alphaEquiv tells a binder that shadows the scope from a free name" $
       withShadowingLambdas (\scope shadowing constant identity' ->

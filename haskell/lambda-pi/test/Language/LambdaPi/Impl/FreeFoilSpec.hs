@@ -89,9 +89,10 @@ genAlphaEquivLambdaPis withRefreshed' scope1 scope2 names = sized go
 -- | Alter at most @n@ names in a given expression.
 -- The result contains the number of unused changes and a new expression.
 -- If the result contains the original number, then no changes took place.
-alterNames :: Distinct n => Scope n -> [Name n] -> LambdaPi n -> StateT Int Gen (LambdaPi n)
-alterNames scope names = go
+alterNames :: Scope n -> LambdaPi n -> StateT Int Gen (LambdaPi n)
+alterNames scope = go
   where
+    names = nameSetToList (scopeToNameSet scope)
     go = \case
       t@(Var x) -> do
         n <- get
@@ -102,9 +103,7 @@ alterNames scope names = go
       Node node -> Node <$> bitraverse goScoped go node
 
     goScoped (ScopedAST binder body) =
-      case (assertExt binder, assertDistinct binder) of
-        (Ext, Distinct) -> ScopedAST binder <$>
-          alterNames (extendScope binder scope) (nameOf binder : sink1 names) body
+      ScopedAST binder <$> alterNames (extendScope binder scope) body
 
 instance Arbitrary (LambdaPi VoidS) where
   arbitrary = genLambdaPi emptyScope []
@@ -123,7 +122,7 @@ instance Show AlphaEquivPair where
 instance Arbitrary AlphaEquivPair where
   arbitrary = do
     (t, t') <- genAlphaEquivLambdaPis withRefreshed emptyScope emptyScope []
-    (alt, n) <- runStateT (alterNames emptyScope [] t) 1
+    (alt, n) <- runStateT (alterNames emptyScope t) 1
     return (AlphaEquivPair (n == 1) alt t')
 
   -- cannot shrink non-equivalent pair
