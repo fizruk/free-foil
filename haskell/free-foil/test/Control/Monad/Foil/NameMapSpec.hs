@@ -39,6 +39,39 @@ spec = do
           binderIds binders `shouldBe` []
           toList nameMap `shouldBe` []
 
+  describe "insertNameBinders" $ do
+    it "counts occurrences even when the second binder hides the first" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        case Foil.sink identity of
+          LamE y (Var v) -> do
+            let pair = Foil.NameBinderListCons x (Foil.NameBinderListCons y Foil.NameBinderListEmpty)
+                visible xs = Foil.lookupName v <$> Foil.insertNameBinders pair xs Foil.emptyNameMap
+            visible "x" `shouldBe` Left Foil.Missing
+            visible [error "hidden", 'y'] `shouldBe` Right 'y'
+            visible (repeat 'z') `shouldBe` Left Foil.Surplus
+          _ -> expectationFailure "expected the identity"
+
+    it "uses binding order when ids decrease" $
+      Foil.withFreshIn (Foil.NameRange 9 9) Foil.emptyScope $ \x ->
+        Foil.withFreshIn (Foil.NameRange 3 3) (Foil.extendScope x Foil.emptyScope) $ \y -> do
+          let pair = Foil.NameBinderListCons x (Foil.NameBinderListCons y Foil.NameBinderListEmpty)
+              entries = Foil.insertNameBinders pair "xy" Foil.emptyNameMap
+              ids = Foil.insertNameBindersWith (Foil.nameId . Foil.nameOf) pair Foil.emptyNameMap
+          fmap (Foil.lookupName (Foil.nameOf y)) entries `shouldBe` Right 'y'
+          fmap (Foil.lookupName (Foil.sink (Foil.nameOf x))) entries `shouldBe` Right 'x'
+          Foil.lookupName (Foil.nameOf y) ids `shouldBe` 3
+          Foil.lookupName (Foil.sink (Foil.nameOf x)) ids `shouldBe` 9
+
+    it "checks only the first surplus cell for an empty pattern" $ do
+      let run xs = toList <$> Foil.insertNameBinders Foil.NameBinderListEmpty xs Foil.emptyNameMap
+      run "" `shouldBe` Right ""
+      run ('x' : error "tail") `shouldBe` Left Foil.Surplus
+
+    it "can build the map before evaluating the entries" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        let env = Foil.insertNameBindersWith (const (error "entry")) x Foil.emptyNameMap
+        in Foil.member (Foil.nameOf x) (Foil.nameMapToScope env) `shouldBe` True
+
   describe "popNameBinder" $
     it "undoes addNameBinder" $
       Foil.withFreshBinder Foil.emptyScope $ \binder ->
