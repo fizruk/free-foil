@@ -20,6 +20,7 @@ import           Test.ShouldNotTypecheck   (shouldNotTypecheck)
 
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks
+import           Control.Monad.Foil.Restriction (Target)
 import qualified Control.Monad.Foil.Regions as R
 
 -- * Coercions that change a scope index (none of these typecheck)
@@ -190,6 +191,11 @@ spec = do
     it "rejects thinning a raw binder list" $
       withFresh emptyScope $ \x ->
         rejected (thinUnchecked (NameBinderListCons x NameBinderListEmpty))
+    it "cannot forge a restriction target or change either scope" $ do
+      rejected (coerce :: NameSet l -> Target n l)
+      rejected (coerce :: Scope n -> Target n l)
+      rejected (coerce :: Target n l -> Target m l)
+      rejected (coerce :: Target n l -> Target n m)
     it "cannot forge a fresh pattern or change its scopes" $ do
       rejected (coerce :: NameBinderList n l -> FreshPattern NameBinderList n l)
       rejected (coerce :: FreshPattern NameBinderList n l -> FreshPattern NameBinderList m l)
