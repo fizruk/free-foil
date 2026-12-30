@@ -37,6 +37,7 @@ Fixes:
 
 New:
 
+- For records with independent fields, use `grestrictAll` to collect missing names across fields. Use `grestrictOne` to stop at the first missing name and `gsupportOf` to combine the supports of the fields.
 - `restrictTo` and `restrictToAll` report missing free names in an `AST` or `ScopedAST`, including names used only in annotations. Use `unsinkAST` if a `Maybe` result suffices.
 - `Control.Monad.Foil.Restriction` provides `restrictTo` and `restrictToAll` to report one or all missing names. Implement either `restrictOne` or `restrictAll` for a `Restrictable` instance. Both give `supportOf` even under a shadowing binder. Instances for `Name` and `NameSet` report missing names directly.
 - `namesOfPattern`, `extendScopePattern`, and `unsinkNamePattern` no longer require `Distinct` for the outer scope. The `CoSinkable`, `SinkableK`, and `UnifiablePattern` instances for `Telescope` no longer require `RelMonad Name` for the type of annotations.
