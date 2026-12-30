@@ -99,12 +99,10 @@ binderNames = go . telescopeBinders
       Foil.nameId (Foil.nameOf binder) : go bs
 
 -- | The raw names each payload mentions, outermost first.
-payloadNames :: Foil.Distinct n => ParamTelescope a n l -> [[Foil.RawName]]
+payloadNames :: ParamTelescope a n l -> [[Foil.RawName]]
 payloadNames TelescopeEmpty = []
-payloadNames (TelescopeCons _ ty binder rest) =
-  case Foil.assertDistinct binder of
-    Foil.Distinct ->
-      map Foil.nameId (Foil.nameSetToList (supportOf ty)) : payloadNames rest
+payloadNames (TelescopeCons _ ty _ rest) =
+  map Foil.nameId (Foil.nameSetToList (supportOf ty)) : payloadNames rest
 
 -- | Whether unification found the two telescopes to bind the same names.
 sameBinders :: Foil.UnifyNameBinders binder n l r -> Bool
