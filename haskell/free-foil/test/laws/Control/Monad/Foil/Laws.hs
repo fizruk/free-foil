@@ -1,9 +1,12 @@
 {-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE EmptyCase           #-}
 {-# LANGUAGE GADTs               #-}
 {-# LANGUAGE KindSignatures      #-}
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies        #-}
+{-# LANGUAGE TypeOperators       #-}
 -- | Generators and laws for the foil: scopes, renamings between them, and
 -- the laws of 'Sinkable', 'CoSinkable' and 'UnifiablePattern'.
 --
@@ -76,6 +79,7 @@ module Control.Monad.Foil.Laws (
   coSinkableLaws,
   CoSinkLaw (..),
   coSinkableSpec,
+  coSinkableSpecWith,
   -- * Laws of 'UnifiablePattern'
   PatPair (..),
   GenPatternPair,
@@ -222,9 +226,8 @@ genNameBinderList ctx = withCtx ctx $ \scope -> do
   k <- chooseInt (0, 3)
   withHintedBinders k scope (pure . PatIn)
 
--- | The raw names a pattern binds, in the order of its structure (left to
--- right). Each pattern type gives its own, since the library's traversal
--- ('patternRawNames') does not follow the structure for every type.
+-- | Read binder ids directly from the constructors, independently of
+-- the instance under test.
 type PatternNames (p :: S -> S -> Type) = forall n l. p n l -> [Int]
 
 -- | The name of a single binder.
@@ -237,21 +240,9 @@ nameBinderListNames = \case
   NameBinderListEmpty         -> []
   NameBinderListCons b rest -> nameId (nameOf b) : nameBinderListNames rest
 
--- | The raw names a pattern binds, in the order in which 'withPattern'
--- visits them.
+-- | Read the binder ids with 'foldrPattern'.
 patternRawNames :: CoSinkable p => p n l -> [Int]
-patternRawNames pat = withPattern
-  (\scope binder k -> withFresh scope $ \binder' ->
-      k (RawNames (nameId (nameOf binder) :)) binder')
-  (RawNames id)
-  (\(RawNames f) (RawNames g) -> RawNames (f . g))
-  emptyScope
-  pat
-  (\(RawNames f) _ _ -> f [])
-
--- | A difference list of raw names, indexed like the results of
--- 'withPattern'.
-newtype RawNames (n :: S) (l :: S) (o :: S) (o' :: S) = RawNames ([Int] -> [Int])
+patternRawNames = map nameId . namesOfPattern
 
 -- | Show the names a pattern binds, in the library's order.
 showPattern :: CoSinkable p => p n l -> String
@@ -529,52 +520,49 @@ coSinkableLaws binders = CoSinkableLaws
     showOn :: (Name a -> Name b) -> [Name a] -> String
     showOn h xs = "{" <> intercalate ", " [ showName x <> " ↦ " <> showName (h x) | x <- xs ] <> "}"
 
--- | The laws of 'CoSinkableLaws', by name, and the law of the traversal
--- order of 'withPattern'.
+-- | The laws of structural weakening and binder order.
 data CoSinkLaw
   = CoSinkIdentity | CoSinkComposition | CoSinkExtension | CoSinkBinders
-  | WithPatternOrder | NameBinderListOfOrder | RebuiltOrder
+  | FoldOrder | NameBinderListOfOrder | RebuiltOrder
   deriving (Eq, Show, Enum, Bounded)
 
--- | 'withPattern' visits the binders of a pattern in the order of its
--- structure. 'addSubstPattern', 'nameBinderListOf' and
--- 'withRefreshedPattern' rely on this.
-withPatternOrderLaw :: CoSinkable p => PatternNames p -> p n l -> Property
-withPatternOrderLaw binders p =
-  counterexample "the order of the pattern is on the left, the order of withPattern on the right" $
-    binders p === patternRawNames p
+-- | Record both ids at each step. Refreshing just the first binder of
+-- [0,1] in {0,3} gives [4,1], which a set would enumerate as [1,4].
+data Visits n o = Visits (Substitution Name n o) [(Id, Id)]
 
--- | 'nameBinderListOf' lists the binders of a pattern in the order in which
--- 'withPattern' visits them, as its default does.
-nameBinderListOfLaw :: CoSinkable p => p n l -> Property
-nameBinderListOfLaw p =
-  counterexample "nameBinderListOf on the left, the order of withPattern on the right" $
-    nameBinderListNames (nameBinderListOf p) === patternRawNames p
+type RenameField p = forall n o. Distinct o
+  => Scope o -> Substitution Name n o -> Payload p n -> Payload p o
 
--- | Traversing the rebuilt pattern recovers the replacements in the
--- order supplied. Refreshing just the first binder of [0,1] in {0,3}
--- gives [4,1], which a set would enumerate as [1,4].
-rebuiltOrderLaw :: CoSinkable p => PatternCase p -> Property
-rebuiltOrderLaw (PatternCase (Extensions _ _ target _ _) pat) =
-  withCtx target $ \scope -> withPattern
-    (\s b k -> withRefreshed s (nameOf b) $ \b' ->
-        k (RawNames (nameId (nameOf b') :)) b')
-    (RawNames id)
-    (\(RawNames f) (RawNames g) -> RawNames (f . g))
-    scope
-    pat
-    (\(RawNames f) pat' _ -> counterexample "supplied binders on the left, rebuilt on the right" $
-        f [] === patternRawNames pat')
+rebuiltOrderLaw :: CoSinkable p => PatternNames p -> RenameField p -> PatternCase p -> Property
+rebuiltOrderLaw binders field (PatternCase (Extensions _ _ target _ _) pat) =
+  withCtx target $ \scope ->
+    withMappedPattern refreshBinder step weaken (\s (Visits env _) -> field s env)
+      scope (Visits (sink identitySubst) []) pat $ \(Visits _ pairs) pat' _ ->
+        counterexample "visited pairs on the left, original and rebuilt binders on the right" $
+          unzip (reverse pairs) === (binders pat, binders pat')
+  where
+    step :: DExt o o' => Visits n o -> NameBinder n i -> NameBinder o o' -> Visits i o'
+    step (Visits env pairs) b c =
+      Visits (extendSubstitution env b c) ((nameId (nameOf b), nameId (nameOf c)) : pairs)
+    weaken :: DExt o o' => Visits n o -> Visits n o'
+    weaken (Visits env pairs) = Visits (sink env) pairs
 
--- | Weakening and the traversal order of patterns.
-coSinkableSpec :: CoSinkable p => PatternNames p -> GenPattern p -> Spec
-coSinkableSpec binders genPat = do
+-- | Patterns without scoped fields.
+coSinkableSpec :: (CoSinkable p, Payload p ~ NoPayload) => PatternNames p -> GenPattern p -> Spec
+coSinkableSpec = coSinkableSpecWith noField
+  where
+    noField :: Scope o -> Substitution Name n o -> NoPayload n -> NoPayload o
+    noField _ _ v = case v of {}
+
+-- | Check both traversals against the order given by the constructors.
+coSinkableSpecWith :: CoSinkable p => RenameField p -> PatternNames p -> GenPattern p -> Spec
+coSinkableSpecWith field binders genPat = do
   let cases = forAllShow (genPatternCase genPat) (showPatternCase binders)
-  law Holds "withPattern visits binders in the order of the pattern" $
-    cases (lawOf WithPatternOrder)
-  law Holds "nameBinderListOf lists the binders in the order of withPattern" $
+  law Holds "foldrPattern visits binders in the order of the pattern" $
+    cases (lawOf FoldOrder)
+  law Holds "nameBinderListOf lists the binders in the order of the pattern" $
     cases (lawOf NameBinderListOfOrder)
-  law Holds "withPattern preserves the order of replacement binders" $
+  law Holds "withMappedPattern preserves the order of replacement binders" $
     cases (lawOf RebuiltOrder)
   forM_ [CoSinkIdentity, CoSinkComposition, CoSinkExtension, CoSinkBinders] $ \name ->
     law Holds (show name) (cases (lawOf name))
@@ -584,9 +572,10 @@ coSinkableSpec binders genPat = do
     lawOf CoSinkComposition = coSinkComposition laws
     lawOf CoSinkExtension   = coSinkExtension laws
     lawOf CoSinkBinders     = coSinkBinders laws
-    lawOf WithPatternOrder  = \(PatternCase _ p) -> withPatternOrderLaw binders p
-    lawOf RebuiltOrder = rebuiltOrderLaw
-    lawOf NameBinderListOfOrder = \(PatternCase _ p) -> nameBinderListOfLaw p
+    lawOf FoldOrder = \(PatternCase _ p) -> binders p === patternRawNames p
+    lawOf RebuiltOrder = rebuiltOrderLaw binders field
+    lawOf NameBinderListOfOrder = \(PatternCase _ p) ->
+      nameBinderListNames (nameBinderListOf p) === binders p
 
 -- * Laws of 'UnifiablePattern'
 

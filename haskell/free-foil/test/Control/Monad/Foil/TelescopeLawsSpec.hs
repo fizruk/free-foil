@@ -179,10 +179,11 @@ spec = do
                         identity xs xs) `shouldBe` True
 
   describe "Telescope () Name" $ do
-    coSinkableSpec telescopeNames (genTelescope genNamePayload)
+    coSinkableSpecWith (\_ -> lookupSubst) telescopeNames (genTelescope genNamePayload)
     law Holds "withSubstitutedPattern transports payloads along refreshed binders" $
       transportLaw Var (\case Var x -> Just x; _ -> Nothing) genNamePayload
   describe "Telescope () Expr" $ do
-    coSinkableSpec telescopeNames (genTelescope genTermPayload)
+    coSinkableSpecWith (\scope env -> liftRM scope (lookupSubst env))
+      telescopeNames (genTelescope genTermPayload)
     law Holds "withSubstitutedPattern transports payloads along refreshed binders" $
       transportLaw id Just genTermPayload
