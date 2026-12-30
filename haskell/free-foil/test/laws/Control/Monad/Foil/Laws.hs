@@ -674,9 +674,8 @@ data Verdict
   | ByDesign String
 
 -- | The verdicts for a pattern type whose 'coSinkabilityProof' returns a
--- coercion as the extended renaming, as those of 'NameBinder',
--- 'NameBinders' and 'NameBinderList' do. Such a renaming extends @f@ only
--- when @f@ is an inclusion.
+-- coercion as the extended renaming, as those of 'NameBinder' and
+-- 'NameBinderList' do. Such a renaming extends @f@ only on inclusions.
 extensionByCoercion :: RenamingClass -> CoSinkLaw -> Verdict
 extensionByCoercion Inclusions _ = Holds
 extensionByCoercion _ CoSinkExtension = ByDesign

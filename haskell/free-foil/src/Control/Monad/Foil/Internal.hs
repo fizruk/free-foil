@@ -1162,7 +1162,11 @@ unifyNameBindersTowardsLarger l@(UnsafeNameBinder (UnsafeName i1)) r@(UnsafeName
 
 -- | An /unordered/ collection of 'NameBinder's, that together extend scope @n@ to scope @l@.
 --
--- For an ordered version see 'NameBinderList'.
+-- Use 'nameSetOfBinders' for membership and 'extendScopeBinders' for
+-- scope extension. Since 0.7.0 a set is no longer a 'CoSinkable' pattern.
+-- It forgets repeated binders, and refreshing one name can change its
+-- position in the enumeration. Keep the original 'NameBinderList' when
+-- substituting arguments by position.
 --
 -- @since 0.1.0
 newtype NameBinders (n :: S) (l :: S) = UnsafeNameBinders IntSet
@@ -1221,7 +1225,10 @@ data NameBinderList n l where
     -> NameBinderList i l   -- ^ Remaining list of binders.
     -> NameBinderList n l
 
--- | Convert an unordered set of name binders into an ordered list (with some order).
+-- | Enumerate the distinct binders in ascending order of their ids.
+-- If any order will do, call this once and keep the list through refresh.
+-- For example, refreshing @[0,1]@ in @{0,3}@ gives @[4,1]@. Converting
+-- back to a set and enumerating again gives @[1,4]@.
 --
 -- @since 0.1.0
 nameBindersList :: NameBinders n l -> NameBinderList n l
@@ -1321,17 +1328,6 @@ fromNameBindersList = UnsafeNameBinders . IntSet.fromList . go
     go :: NameBinderList n l -> [RawName]
     go NameBinderListEmpty                 = []
     go (NameBinderListCons binder binders) = nameId (nameOf binder) : go binders
-
-instance CoSinkable NameBinders where
-  type Payload NameBinders = NoPayload
-  coSinkabilityProof _rename (UnsafeNameBinders names) cont =
-    cont unsafeCoerce (UnsafeNameBinders names)
-
-  withPattern withBinder unit comp scope binders cont =
-    withPattern withBinder unit comp scope (nameBindersList binders) $ \f binders' scope' ->
-      cont f (fromNameBindersList binders') scope'
-
-  nameBinderListOf = nameBindersList
 
 instance CoSinkable NameBinderList where
   type Payload NameBinderList = NoPayload
@@ -1993,6 +1989,10 @@ class CoSinkable (pattern :: S -> S -> Type) where
   -- | Generalized processing of a pattern.
   --
   -- You can see 'withPattern' as a CPS-style traversal over the binders in a pattern.
+  --
+  -- Visit each binding occurrence in order. Traversing the rebuilt
+  -- pattern must recover the replacement binders in the order in which
+  -- the callback supplied them, even when two input ids coincide.
   --
   -- == Patterns that carry scoped payloads
   --
