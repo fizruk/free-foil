@@ -1,0 +1,40 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs     #-}
+
+-- | Explicit entries in substitutions for Nikolai Kudasov's λ-calculus.
+-- Distinguishing a stored value from a name follows the evaluator in
+-- Renata Shakirova and Nikolai Kudasov's free-foil-NBE.
+module Control.Monad.Foil.SubstitutionSpec (spec) where
+
+import           Control.Monad.Foil
+import           Control.Monad.Foil.Example (Expr (..))
+import           Test.Hspec
+
+spec :: Spec
+spec = describe "explicit substitution entries" $ do
+  it "distinguishes two representations of the identity" $
+    withFresh emptyScope $ \b -> do
+      let x = nameOf b
+          implicit = addRename voidSubst b x
+          explicit = addSubst voidSubst b (VarE x)
+          stored env = lookupSubstWith (const False) (const True) env x
+      case (lookupSubst implicit x, lookupSubst explicit x) of
+        (VarE y, VarE z) -> (y, z) `shouldBe` (x, x)
+        _ -> expectationFailure "both substitutions should return x"
+      (nullSubstEntries implicit, stored implicit) `shouldBe` (True, False)
+      (nullSubstEntries explicit, stored explicit) `shouldBe` (False, True)
+
+  it "maps only the stored image of a variable" $
+    withFresh emptyScope $ \b -> do
+      let x = nameOf b
+          twice v = AppE v v
+          image env = lookupSubst (mapSubstEntries twice env) x
+      case (image (addRename voidSubst b x), image (addSubst voidSubst b (VarE x))) of
+        (VarE y, AppE (VarE u) (VarE v)) -> (y, u, v) `shouldBe` (x, x, x)
+        _ -> expectationFailure "expected x and x x"
+
+  it "can inspect the table without evaluating a delayed argument" $
+    withFresh emptyScope $ \b -> do
+      let env = addSubst identitySubst b (error "argument forced" :: Expr VoidS)
+      nullSubstEntries env `shouldBe` False
+      lookupSubstWith (const False) (const True) env (nameOf b) `shouldBe` True
