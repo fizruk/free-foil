@@ -1251,7 +1251,7 @@ convertFromASTWith fromSig fromVar makePattern makeScoped freeName boundName =
 --
 -- @since 0.4.0
 supportOf
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
   => AST binder sig n -> Foil.NameSet n
 supportOf = \case
   Var name  -> Foil.nameSetSingleton name
@@ -1261,11 +1261,10 @@ supportOf = \case
 --
 -- @since 0.4.0
 supportOfScopedAST
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
   => ScopedAST binder sig n -> Foil.NameSet n
 supportOfScopedAST (ScopedAST binder body) =
-  case Foil.assertDistinct binder of
-    Foil.Distinct -> Foil.unsinkNameSet binder (supportOf body <> Foil.payloadsSupport binder)
+  Foil.supportUnder binder (supportOf body)
 
 -- | Cut a term down to the scope of exactly the names it uses.
 --
@@ -1312,7 +1311,7 @@ unsinkAST scope term
 --
 -- @since 0.3.0
 freeVarsOf
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
   => AST binder sig n -> [Foil.Name n]
 freeVarsOf = Foil.nameSetToList . supportOf
 
@@ -1320,6 +1319,6 @@ freeVarsOf = Foil.nameSetToList . supportOf
 --
 -- @since 0.3.0
 freeVarsOfScopedAST
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
   => ScopedAST binder sig n -> [Foil.Name n]
 freeVarsOfScopedAST = Foil.nameSetToList . supportOfScopedAST

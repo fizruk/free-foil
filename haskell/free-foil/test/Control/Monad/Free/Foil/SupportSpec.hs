@@ -120,7 +120,7 @@ thinnedBy p chain names = Foil.withThinnedNameBinderList keep chain binderNames
 
 -- | The raw identifiers of a term's support, which is what the assertions
 -- compare.
-support :: Foil.Distinct n => Lam n -> [Int]
+support :: Lam n -> [Int]
 support = map Foil.nameId . freeVarsOf
 
 -- | The raw identifiers a term binds, so that the shadowing case below can

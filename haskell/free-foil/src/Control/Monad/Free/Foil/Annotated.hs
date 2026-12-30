@@ -158,7 +158,7 @@ annotationOf = \case
 --
 -- @since 0.3.2
 freeVarsOfAnnotated
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foldable ann, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foldable ann, Foil.PayloadSupport (Foil.Payload binder))
   => AnnAST binder ann sig n -> [Foil.Name n]
 freeVarsOfAnnotated = \case
   Var name -> [name]
@@ -169,10 +169,16 @@ freeVarsOfAnnotated = \case
 -- | The free variables of an annotated scoped term, including those inside
 -- annotations and in the payloads of its binder.
 freeVarsOfAnnotatedScoped
-  :: (Foil.Distinct n, Foil.CoSinkable binder, Bifoldable sig, Foldable ann, Foil.PayloadSupport (Foil.Payload binder))
+  :: (Foil.CoSinkable binder, Bifoldable sig, Foldable ann, Foil.PayloadSupport (Foil.Payload binder))
   => AnnScopedAST binder ann sig n -> [Foil.Name n]
 freeVarsOfAnnotatedScoped (ScopedAST binder body) =
-  case Foil.assertDistinct binder of
-    Foil.Distinct ->
-      mapMaybe (Foil.unsinkNamePattern binder)
-        (Foil.nameSetToList (Foil.payloadsSupport binder) <> freeVarsOfAnnotated body)
+  case Foil.foldrPattern field bind binder (Uses Foil.emptyNameSet Just) of
+    Uses fields leave -> Foil.nameSetToList fields <> mapMaybe leave (freeVarsOfAnnotated body)
+  where
+    field x (Uses fields leave) = Uses (Foil.payloadSupport x <> fields) leave
+    bind b (Uses fields leave) =
+      Uses (Foil.unsinkNameSet b fields) (\v -> leave v >>= Foil.unsinkName b)
+
+-- Collect field names once, preserving the order and multiplicity of
+-- occurrences in the body.
+data Uses l n = Uses (Foil.NameSet n) (Foil.Name l -> Maybe (Foil.Name n))
