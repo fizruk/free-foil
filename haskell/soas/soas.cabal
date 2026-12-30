@@ -120,6 +120,7 @@ test-suite spec
   main-is: Spec.hs
   other-modules:
       Language.SOAS.LawsSpec
+      Language.SOAS.SubstitutionSpec
       SpecHook
       Control.Monad.Foil.Laws
       Control.Monad.Free.Foil.Laws
