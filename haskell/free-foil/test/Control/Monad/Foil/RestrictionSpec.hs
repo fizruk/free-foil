@@ -1,5 +1,7 @@
-{-# LANGUAGE DataKinds #-}
-{-# LANGUAGE GADTs     #-}
+{-# LANGUAGE DataKinds       #-}
+{-# LANGUAGE GADTs           #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 module Control.Monad.Foil.RestrictionSpec (spec) where
 
@@ -9,6 +11,7 @@ import           Control.Monad.Foil.Restriction
 import           Control.Monad.Free.Foil         (AST (..), ScopedAST (..))
 import           Control.Monad.Free.Foil.Example (ExprF)
 import           Data.List                       (subsequences, (\\))
+import           Generics.Kind.TH                (deriveGenericK)
 import           Test.Hspec
 
 newtype Uses n = Uses [Name n]
@@ -24,6 +27,15 @@ data Memo n = Memo (Uses n) (Maybe (Uses n))
 instance Restrictable Memo where
   restrictOne t (Memo body cached) =
     Memo <$> restrictOne t body <*> pure (cached >>= either (const Nothing) Just . restrictOne t)
+
+data Entry n = Entry Int (Name n) (AST NameBinder Either n) (Memo n)
+
+deriveGenericK ''Entry
+
+instance Restrictable Entry where
+  restrictOne = grestrictOne
+  restrictAll = grestrictAll
+  supportOf = gsupportOf
 
 ident :: ScopedAST NameBinder ExprF VoidS
 ident = withFresh emptyScope $ \x -> ScopedAST x (Var (nameOf x))
@@ -72,6 +84,37 @@ spec = do
           nameSetToList (supportOf (Uses [v, v])) `shouldBe` [nameOf x]
           unsinkName x v `shouldBe` Nothing
         _ -> expectationFailure "expected the identity"
+
+  describe "restricting independent fields" $ do
+    it "reports missing names across fields once" $
+      withFresh emptyScope $ \a ->
+        withFresh (extendScope a emptyScope) $ \b -> do
+          let x = sink (nameOf a)
+              y = nameOf b
+              entry = Entry 3 x (Var y) (Memo (Uses [x]) Nothing)
+          nameSetToList (supportOf entry) `shouldBe` [x, y]
+          case restrictToAll emptyScope entry of
+            Left missing -> nameSetToList missing `shouldBe` [x, y]
+            Right _ -> expectationFailure "both names are missing"
+
+    it "stops at the first missing field when one name suffices" $
+      withFresh emptyScope $ \a ->
+        case restrictTo emptyScope (Entry 3 (nameOf a) undefined undefined) of
+          Left x -> x `shouldBe` nameOf a
+          Right _ -> expectationFailure "the first name is missing"
+
+    it "rebuilds the record and lets a field discard its cache" $
+      withFresh emptyScope $ \a ->
+        let scope = extendScope a emptyScope
+        in withFresh scope $ \b -> do
+          let x = sink (nameOf a)
+              entry = Entry 3 x (Var x) (Memo (Uses [x]) (Just (Uses [nameOf b])))
+          nameSetToList (supportOf entry) `shouldBe` [x]
+          case restrictToAll scope entry of
+            Right (Entry 3 y (Var z) memo) -> do
+              [y, z] `shouldBe` replicate 2 (nameOf a)
+              memo `shouldBe` Memo (Uses [nameOf a]) Nothing
+            _ -> expectationFailure "only the cache needs the second name"
 
   describe "restricting a name set" $ do
     it "agrees with set difference for every source set and target" $
