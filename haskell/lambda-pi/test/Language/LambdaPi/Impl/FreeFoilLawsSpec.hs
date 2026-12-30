@@ -1,4 +1,3 @@
-{-# LANGUAGE LambdaCase #-}
 -- | The laws of "Control.Monad.Free.Foil.Laws" for the λΠ-calculus of
 -- "Language.LambdaPi.Impl.FreeFoil" (a hand-written signature, with one
 -- 'Control.Monad.Foil.NameBinder' per scoped term).
@@ -14,6 +13,4 @@ spec :: Spec
 spec = do
   describe "α-equivalence" $ alphaSpec lambdaPiSyntax (const Holds)
   describe "relative monad" $ relMonadSpec lambdaPiSyntax (\_ _ -> Holds)
-  describe "functor" $ functorSpec lambdaPiSyntax (\_ _ -> Holds) $ \cls -> \case
-    SinkAgreesWithLiftRM -> sinkAgreesOnInclusions cls
-    _                    -> Holds
+  describe "functor" $ functorSpec lambdaPiSyntax (\_ _ -> Holds) (\_ _ -> Holds)

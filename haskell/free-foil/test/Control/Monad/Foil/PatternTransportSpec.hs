@@ -62,7 +62,7 @@ instance Foil.CoSinkable Chain where
   coSinkabilityProof rename (ChainCons payload binder rest) cont =
     Foil.coSinkabilityProof rename binder $ \rename' binder' ->
       Foil.coSinkabilityProof rename' rest $ \rename'' rest' ->
-        cont rename'' (ChainCons (rename payload) binder' rest')
+        cont rename'' (ChainCons (Foil.weakenName rename payload) binder' rest')
 
   withPattern
     :: forall f o n l r. Foil.Distinct o
