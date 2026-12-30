@@ -38,6 +38,9 @@ instance CoSinkable Wild
 tele :: Telescope String Expr VoidS VoidS
 tele = TelescopeEmpty
 
+shapeOnly :: Bool
+shapeOnly = sameShape tele tele
+
 delayed, forced, functional :: ()
 delayed = withRefreshedPattern emptyScope tele use
 forced = withFreshPattern emptyScope tele use
@@ -54,6 +57,8 @@ spec = do
     evaluate open `shouldThrow` payloadError
   it "requires a payload declaration even with generic defaults" $
     evaluate (foldMapPayloads (const [()]) Wild) `shouldThrow` payloadError
+  it "rejects sameShape on a telescope of types" $
+    evaluate shapeOnly `shouldThrow` payloadError
   describe "a telescope needs the substitution before its first field" $ do
     it "rejects withRefreshedPattern" $
       evaluate delayed `shouldThrow` payloadError

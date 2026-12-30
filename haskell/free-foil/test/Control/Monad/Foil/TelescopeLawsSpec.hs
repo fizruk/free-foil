@@ -1,6 +1,7 @@
 {-# LANGUAGE DataKinds  #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs      #-}
+{-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE LambdaCase      #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes      #-}
@@ -11,6 +12,7 @@
 -- are names or terms of the λ-calculus of "Control.Monad.Free.Foil.Example".
 module Control.Monad.Foil.TelescopeLawsSpec (spec) where
 
+import           Data.Maybe                         (isNothing)
 import           Test.Hspec
 import           Test.QuickCheck
 
@@ -132,8 +134,36 @@ transportLaw toE fromE genE =
 data TransportCase where
   TransportCase :: Ctx o -> Int -> Expr o -> TransportCase
 
+-- Keep both spellings and check the types in the preceding scope.
+data Labels (n :: S) (m :: S) = Labels (Correspondence n m) [(String, String)]
+
 spec :: Spec
 spec = do
+  describe "align" $ do
+    it "compares the second types under the first pair and retains both labels" $
+      withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+      in withFresh scope $ \x ->
+         withFresh (extendScope x scope) $ \y ->
+         withFreshIn (NameRange 7 7) scope $ \u ->
+         withFresh (extendScope u scope) $ \v -> do
+           let xs = TelescopeCons "x" (nameOf a) x (TelescopeCons "y" (nameOf x) y TelescopeEmpty)
+               ys ty = TelescopeCons "u" (nameOf a) u (TelescopeCons "v" ty v TelescopeEmpty)
+               check z@(Labels c _) l r = if correspond c l r then Just z else Nothing
+               step (Labels c acc) l b r d = Labels (pairBinders c b d) ((l, r) : acc)
+           case align check step (Labels identity []) xs (ys (nameOf u)) of
+             Just (Labels c pairs) -> do
+               reverse pairs `shouldBe` [("x","u"),("y","v")]
+               correspond c (nameOf y) (nameOf v) `shouldBe` True
+             Nothing -> expectationFailure "expected matching declarations"
+           isNothing (matchBy correspond identity xs (ys (sink (nameOf a)))) `shouldBe` True
+    it "stops before the binder and suffix if a type check fails" $
+      withFresh emptyScope $ \a ->
+      withFresh (extendScope a emptyScope) $ \x ->
+        let xs = TelescopeCons () (nameOf a) x (error "visited the suffix")
+         in isNothing (align (\_ _ _ -> Nothing) (\_ _ _ _ _ -> error "visited the binder")
+                        identity xs xs) `shouldBe` True
+
   describe "Telescope () Name" $ do
     coSinkableSpec telescopeNames (genTelescope genNamePayload) extensionByCoercion
     law Holds "withSubstitutedPattern transports payloads along refreshed binders" $
