@@ -3335,6 +3335,19 @@ class SinkableK (f :: S -> k) where
     gsinkabilityProofK rename (fromK @_ @f e) $ \rename' e' ->
       cont rename' (toK @_ @f e')
 
+-- | Use a 'Sinkable' instance for a field with one scope index.
+-- This lets a record containing that field derive 'Sinkable' generically.
+--
+-- @since 0.7.0
+sinkabilityProofKViaSinkable
+  :: forall e as bs r. Sinkable e
+  => RenamingsK as bs
+  -> e :@@: as
+  -> (forall cs. RenamingsK as cs -> e :@@: cs -> r)
+  -> r
+sinkabilityProofKViaSinkable ws@(RCons w RNil) x cont = cont ws (sinkabilityProof w x)
+sinkabilityProofKViaSinkable ws@(RSkip RNil) x cont = cont ws x
+
 -- | Lift the outer weakening through the pattern with 'coSinkabilityProof'.
 -- Use this for a pattern that cannot derive 'SinkableK', such as one whose
 -- payloads are indexed by its scope ('Payload'):
@@ -3367,7 +3380,8 @@ sinkK :: GSinkableK f => RenamingsK xs as -> RenamingsK xs bs -> f :@@: as -> f 
 sinkK _ _ = unsafeCoerce
 
 instance SinkableK Name where
-  sinkabilityProofK renameK@(RCons rename RNil) name cont = cont renameK (weakenName rename name)
+  sinkabilityProofK = sinkabilityProofKViaSinkable
+
 -- | Derive the inner weakening by copying the binder.
 instance SinkableK NameBinder where
   sinkabilityProofK = sinkabilityProofKViaCoSinkable
