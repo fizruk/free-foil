@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `supportOf` is now a method of `Restrictable`. Existing imports from `Control.Monad.Free.Foil` still work. If you supply type arguments explicitly, replace `supportOf @binder @sig` with `supportOf @(AST binder sig)`.
 - Removed `assertDistinct`. In the scope of `a₀`, the stored binder in `λx₀. x₀` shadows `a₀`. Weakening a reference to `a₀` under it would capture that reference. Use `withScoped` to open the body, or `withOpenedBinder` to extend a substitution. To keep the original ids, use `classifyBinder` with `withFreshExt` or `checkFreshPattern` with `withFreshPatternExt`.
 - `withThinnedNameBinderList` now takes a `FreshPattern`. Check a stored list with `checkFreshPattern scope binders`, or pass the fresh pattern from `withOpenedNames` or `withOpenedTelescope`. Keeping a binder that shadows an outer name could capture a reference to that name. The continuation now gets `DExt` for both extensions.
 - `unifyPatterns` and `unifyPatternsIn` can inspect stored patterns without `Distinct`. Handwritten instances can no longer assume a distinct outer scope. Compare fields with `alphaEquivUnder identity` in a common scope. Before weakening under a binder, check its freshness with `classifyBinder` or open it with `withOpenedBinder`.
@@ -36,6 +37,7 @@ Fixes:
 
 New:
 
+- `restrictTo` and `restrictToAll` report missing free names in an `AST` or `ScopedAST`, including names used only in annotations. Use `unsinkAST` if a `Maybe` result suffices.
 - `Control.Monad.Foil.Restriction` provides `restrictTo` and `restrictToAll` to report one or all missing names. Implement either `restrictOne` or `restrictAll` for a `Restrictable` instance. Both give `supportOf` even under a shadowing binder. Instances for `Name` and `NameSet` report missing names directly.
 - `namesOfPattern`, `extendScopePattern`, and `unsinkNamePattern` no longer require `Distinct` for the outer scope. The `CoSinkable`, `SinkableK`, and `UnifiablePattern` instances for `Telescope` no longer require `RelMonad Name` for the type of annotations.
 - `GlobalName` and `LocalName` now have `Sinkable` and `SinkableK` instances. A record containing either can derive `Sinkable` generically. Use `sinkabilityProofKViaSinkable` to supply `sinkabilityProofK` for another type with one scope index.

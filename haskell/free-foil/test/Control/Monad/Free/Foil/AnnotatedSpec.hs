@@ -19,6 +19,7 @@ import           Data.Kind                         (Type)
 import           Data.ZipMatchK
 import           Generics.Kind.TH                  (deriveGenericK)
 import qualified GHC.Generics                      as GHC
+import           Control.Monad.Foil.Restriction (restrictToAll)
 import           Test.Hspec
 
 import qualified Control.Monad.Foil                as Foil
@@ -123,6 +124,9 @@ spec = do
                 freeVarsOfAnnotated node `shouldBe` [x]
                 fmap (const ()) (unsinkAST Foil.emptyScope node) `shouldBe` Nothing
                 freeVarsOf node `shouldBe` [x]
+                case restrictToAll Foil.emptyScope node of
+                  Left missing -> Foil.nameSetToList missing `shouldBe` [x]
+                  Right _ -> expectationFailure "lost the annotation"
 
     it "can drop an unused name when the annotation is closed" $
       Foil.withFresh Foil.emptyScope $ \outer ->
