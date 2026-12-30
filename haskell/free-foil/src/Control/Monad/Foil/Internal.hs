@@ -1981,6 +1981,52 @@ instance UnifiablePattern f => GUnifiablePattern (Field (Kon f :@: Var i :@: Var
 
 -- * Safe sinking
 
+-- | Every visible name in @n@ keeps its id and binding in @l@.
+-- The target may contain shadowing binders (see 'underBinder').
+--
+-- @since 0.7.0
+data Weakening (n :: S) (l :: S) = UnsafeWeakening
+type role Weakening nominal nominal
+
+-- | Extend the scope without shadowing any name.
+--
+-- @since 0.7.0
+weakening :: DExt n l => Weakening n l
+weakening = UnsafeWeakening
+
+-- | Keep the current scope, even under a shadowing binder.
+--
+-- @since 0.7.0
+identityWeakening :: Weakening n n
+identityWeakening = UnsafeWeakening
+
+-- | Weaken first from @n@ to @l@, then from @l@ to @k@.
+--
+-- @since 0.7.0
+composeWeakening :: Weakening n l -> Weakening l k -> Weakening n k
+composeWeakening UnsafeWeakening UnsafeWeakening = UnsafeWeakening
+
+-- | Use a name in the target scope with the same id.
+--
+-- @since 0.7.0
+weakenName :: Weakening n l -> Name n -> Name l
+weakenName UnsafeWeakening (UnsafeName x) = UnsafeName x
+
+-- | Copy a stored binder and weaken its body. Occurrences of the bound
+-- id still refer to that binder. All other names keep their outer bindings.
+--
+-- For example, weakening @λx₀. x₀@ into a scope containing @a₀@ keeps
+-- both occurrences of @x₀@. The binder now shadows @a₀@, so we cannot
+-- infer 'Distinct' for the body or weaken @a₀@ into it.
+--
+-- @since 0.7.0
+underBinder
+  :: Weakening n m -> NameBinder n i
+  -> (forall j. Weakening i j -> NameBinder m j -> r)
+  -> r
+underBinder UnsafeWeakening (UnsafeNameBinder x) cont =
+  cont UnsafeWeakening (UnsafeNameBinder x)
+
 -- | Sinking an expression from scope @n@ into a (usualy extended) scope @l@,
 -- given the renaming (injection from scope @n@ to scope @l@).
 --
