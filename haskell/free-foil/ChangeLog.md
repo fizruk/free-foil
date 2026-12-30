@@ -36,7 +36,7 @@ Fixes:
 
 New:
 
-- `Control.Monad.Foil.Restriction` provides `restrictTo` and `restrictToAll` to report one or all missing names. Implement either `restrictOne` or `restrictAll` for a `Restrictable` instance. Both give `supportOf` even under a shadowing binder.
+- `Control.Monad.Foil.Restriction` provides `restrictTo` and `restrictToAll` to report one or all missing names. Implement either `restrictOne` or `restrictAll` for a `Restrictable` instance. Both give `supportOf` even under a shadowing binder. Instances for `Name` and `NameSet` report missing names directly.
 - `namesOfPattern`, `extendScopePattern`, and `unsinkNamePattern` no longer require `Distinct` for the outer scope. The `CoSinkable`, `SinkableK`, and `UnifiablePattern` instances for `Telescope` no longer require `RelMonad Name` for the type of annotations.
 - `GlobalName` and `LocalName` now have `Sinkable` and `SinkableK` instances. A record containing either can derive `Sinkable` generically. Use `sinkabilityProofKViaSinkable` to supply `sinkabilityProofK` for another type with one scope index.
 - `weakening` witnesses a distinct extension. Use `identityWeakening` for an unchanged scope, `composeWeakening` for successive weakenings, and `underBinder` to weaken a body under a copied binder.

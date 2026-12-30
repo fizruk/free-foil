@@ -3,10 +3,12 @@
 
 module Control.Monad.Foil.RestrictionSpec (spec) where
 
+import           Control.Monad                    (forM_)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Restriction
 import           Control.Monad.Free.Foil         (AST (..), ScopedAST (..))
 import           Control.Monad.Free.Foil.Example (ExprF)
+import           Data.List                       (subsequences, (\\))
 import           Test.Hspec
 
 newtype Uses n = Uses [Name n]
@@ -70,3 +72,27 @@ spec = do
           nameSetToList (supportOf (Uses [v, v])) `shouldBe` [nameOf x]
           unsinkName x v `shouldBe` Nothing
         _ -> expectationFailure "expected the identity"
+
+  describe "restricting a name set" $ do
+    it "agrees with set difference for every source set and target" $
+      withFreshIn (NameRange (-3) (-3)) emptyScope $ \a ->
+        let sa = extendScope a emptyScope
+        in withFresh sa $ \b ->
+          withFreshIn (NameRange 7 7) (extendScope b sa) $ \c -> do
+            let names = [sink (nameOf a), sink (nameOf b), nameOf c]
+            forM_ (subsequences names) $ \used ->
+              forM_ (subsequences names) $ \kept ->
+                withRestrictedScope (nameSetFromList kept) $ \target -> do
+                  let xs = nameSetFromList used
+                      missing = used \\ kept
+                      ids = map nameId . nameSetToList
+                  nameSetToList (supportOf xs) `shouldBe` used
+                  case (restrictTo target xs, restrictToAll target xs) of
+                    (Right one, Right allNames) -> do
+                      missing `shouldBe` []
+                      ids one `shouldBe` ids xs
+                      ids allNames `shouldBe` ids xs
+                    (Left one, Left allNames) -> do
+                      one `shouldSatisfy` (`elem` missing)
+                      nameSetToList allNames `shouldBe` missing
+                    _ -> expectationFailure "the two restriction methods disagree"
