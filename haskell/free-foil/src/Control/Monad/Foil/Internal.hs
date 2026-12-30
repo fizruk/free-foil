@@ -770,13 +770,20 @@ data ExtEvidence (n :: S) (l :: S) where
   Ext :: Ext n l => ExtEvidence n l
 
 -- | Each name in the outer scope is present in the inner scope.
+-- This forces every binder in 'nameBinderListOf', including the last.
+-- An undefined binder would otherwise give evidence for unrelated scopes.
+--
 -- A stored binder can shadow an outer name. To weaken an outer reference,
 -- check the binder with 'classifyBinder' and use 'withFreshExt' in the
 -- 'Fresh' case, or open it with 'withOpenedBinder'.
 --
 -- @since 0.0.3
 assertExt :: CoSinkable pattern => pattern n l -> ExtEvidence n l
-assertExt _ = unsafeExt
+assertExt p = forceBinders (nameBinderListOf p) `seq` unsafeExt
+  where
+    forceBinders :: NameBinderList i j -> ()
+    forceBinders NameBinderListEmpty = ()
+    forceBinders (NameBinderListCons b bs) = b `seq` forceBinders bs
 
 -- | Unsafely declare that scope @n@ is distinct.
 -- Used in 'unsafeAssertFresh'.
