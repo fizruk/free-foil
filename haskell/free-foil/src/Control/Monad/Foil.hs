@@ -74,6 +74,12 @@ module Control.Monad.Foil (
   unsinkNameSet,
   withRestrictedScope,
   -- * Safe (co)sinking and renaming
+  Weakening,
+  weakening,
+  identityWeakening,
+  composeWeakening,
+  weakenName,
+  underBinder,
   SinkableK(..),
   sinkabilityProofKViaCoSinkable,
   Sinkable(..),

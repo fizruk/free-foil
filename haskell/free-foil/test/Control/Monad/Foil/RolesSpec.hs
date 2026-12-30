@@ -143,6 +143,9 @@ spec = do
           rejected (scopeUnionLeft u)
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
+    it "of a Weakening (either scope)" $ do
+      rejected (coerce :: Weakening n l -> Weakening m l)
+      rejected (coerce :: Weakening n l -> Weakening n m)
 
   describe "regional evidence" $ do
     it "cannot coerce a local name to a global name or change its scope" $ do
