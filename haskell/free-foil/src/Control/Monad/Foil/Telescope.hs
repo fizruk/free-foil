@@ -25,6 +25,7 @@
 -- and then 'withThinnedNameBinderList'.
 module Control.Monad.Foil.Telescope
   ( Telescope (..)
+  , withOpenedTelescope
   , foldrTelescope
   , telescopePayloads
   , payloadsAgree
@@ -156,6 +157,47 @@ instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
         k (mapPayload scope m ty) x' (extendScope x' scope) (extend m x x')
 
   foldrPattern field bind = foldrTelescope (\_ ty b z -> field ty (bind b z))
+
+-- | Open a telescope one declaration at a time. In @(x : A) (y : B x)@,
+-- the step can evaluate @A@ once, use the result to rebuild the first
+-- field, and assume @x : A@ when evaluating @B x@. The rebuilt field
+-- belongs to the scope before its binder. The new state belongs to the
+-- scope after it.
+--
+-- > step s (Context env types) _ ty fresh extend =
+-- >   let v = eval s env ty
+-- >   in (v, Context (extend env) (addNameBinder fresh (sink v) (fmap sink types)))
+--
+-- The continuation can extend another substitution using the same
+-- binders. This use of two environments follows Renata Shakirova and
+-- Nikolai Kudasov's dependent types example in free-foil-NBE.
+--
+-- @since 0.7.0
+withOpenedTelescope
+  :: Distinct o
+  => Scope o -> m i o
+  -> (forall x x' y y'. (Distinct y, DExt y y')
+      => Scope y -> m x y -> label -> a x -> FreshBinder y y'
+      -> (forall e. (Sinkable e, InjectName e)
+          => Substitution e x y -> Substitution e x' y')
+      -> (b y, m x' y'))
+  -> Telescope label a i j
+  -> (forall l. DExt o l => FreshPattern (Telescope label b) o l
+      -> Scope l -> m j l
+      -> (forall e. (Sinkable e, InjectName e)
+          => Substitution e i o -> Substitution e j l)
+      -> r)
+  -> r
+withOpenedTelescope scope m step tel k =
+  walkTelescope
+    (\s (Frame state (PatternExtension past)) label a x next ->
+      withOpenedBinder s x $ \fresh s' extend ->
+        let (b, state') = step s state label a fresh extend
+        in next b (binderOf fresh) s' (Frame state' (PatternExtension (extend . past))))
+    scope (Frame m (PatternExtension id)) tel $ \(Frame end (PatternExtension ext)) out s ->
+      k (UnsafeFreshPattern out) s end ext
+
+data Frame m i o j l = Frame (m j l) (PatternExtension i o j l)
 
 -- | Fold declarations from right to left. Each step sees the label,
 -- the field in its own scope, and the binder that follows it.
