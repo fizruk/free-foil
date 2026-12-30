@@ -15,6 +15,7 @@ import           Control.Exception               (TypeError (..), evaluate)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.TH           (deriveCoSinkable)
 import           Control.Monad.Foil.Telescope
+import           Control.Monad.Free.Foil         (AST (..))
 import           Control.Monad.Free.Foil.Example (Expr)
 import           Data.List                       (isInfixOf)
 import           Generics.Kind.TH                (deriveGenericK)
@@ -39,7 +40,17 @@ spec = do
     evaluate open `shouldThrow` payloadError
   it "requires a payload declaration even with generic defaults" $
     evaluate (foldMapPayloads (const [()]) Wild) `shouldThrow` payloadError
+  describe "a telescope needs the substitution before its first field" $ do
+    it "rejects withRefreshedPattern" $
+      evaluate (withRefreshedPattern emptyScope tele use) `shouldThrow` payloadError
+    it "rejects withFreshPattern" $
+      evaluate (withFreshPattern emptyScope tele use) `shouldThrow` payloadError
+    it "rejects functional withRefreshedPattern'" $
+      evaluate (withRefreshedPattern' emptyScope tele useFunction) `shouldThrow` payloadError
   where
+    tele = TelescopeEmpty :: Telescope String Expr VoidS VoidS
+    use extend _ _ = extend (voidSubst :: Substitution Expr VoidS VoidS) `seq` ()
+    useFunction extend _ _ = extend (Var :: Name VoidS -> Expr VoidS) `seq` ()
     payloadError (TypeError msg) = "NoPayload" `isInfixOf` msg
     open = withSubstitutedPattern substitutePayload emptyScope
       (voidSubst :: Substitution Expr VoidS VoidS) (Wrap TelescopeEmpty) $
