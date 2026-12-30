@@ -39,6 +39,13 @@ data Region = Global | Local
 newtype In (r :: Region) n = In (F.Name n)
 type role In nominal nominal
 
+-- Weakening preserves the id, hence also its sign.
+instance F.Sinkable (In r) where
+  sinkabilityProof w (In x) = In (F.weakenName w x)
+
+instance F.SinkableK (In r) where
+  sinkabilityProofK = F.sinkabilityProofKViaSinkable
+
 -- | A name with a negative id.
 --
 -- @since 0.7.0
@@ -63,12 +70,11 @@ classify x
 forget :: In r n -> F.Name n
 forget (In x) = x
 
--- | Weakening preserves the id and hence its region. An arbitrary
--- renaming can change the sign.
+-- | 'F.sink' specialised to names with a known region.
 --
 -- @since 0.7.0
 weaken :: F.DExt n l => In r n -> In r l
-weaken (In x) = In (F.sink x)
+weaken = F.sink
 
 -- | A fresh binder allocated in region @r@.
 --
