@@ -39,6 +39,17 @@ spec = do
           binderIds binders `shouldBe` []
           toList nameMap `shouldBe` []
 
+  describe "extendScopeBinders" $
+    it "keeps one visible name when a binder shadows an outer name" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        case Foil.sink identity of
+          LamE y (Var v) -> do
+            let bound = Foil.getNameBinders y
+                scope = Foil.extendScopeBinders bound (Foil.extendScope x Foil.emptyScope)
+            Foil.nameSetMember v (Foil.nameSetOfBinders bound) `shouldBe` True
+            Foil.nameSetSize (Foil.scopeToNameSet scope) `shouldBe` 1
+          _ -> expectationFailure "expected the identity"
+
   describe "insertNameBinders" $ do
     it "counts occurrences even when the second binder hides the first" $
       Foil.withFresh Foil.emptyScope $ \x ->
