@@ -59,4 +59,5 @@ module Control.Monad.Free.Foil (
   freeVarsOfScopedAST,
 ) where
 
-import           Control.Monad.Free.Foil.Internal
+import           Control.Monad.Foil.Restriction (supportOf)
+import           Control.Monad.Free.Foil.Internal hiding (supportOf)

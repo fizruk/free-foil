@@ -26,6 +26,7 @@ module Control.Monad.Free.Foil.Internal where
 
 import           Control.DeepSeq
 import qualified Control.Monad.Foil.Internal as Foil
+import qualified Control.Monad.Foil.Restriction as R
 import           Data.Bifoldable
 import           Data.Bitraversable
 import           Data.Bifunctor
@@ -1072,6 +1073,35 @@ supportOfScopedAST
   => ScopedAST binder sig n -> Foil.NameSet n
 supportOfScopedAST (ScopedAST binder body) =
   Foil.supportUnder binder (supportOf body)
+
+-- | Retain every occurrence, including those in annotations and pattern
+-- fields. The signature's 'Bifoldable' instance must visit every subterm,
+-- and 'Foil.PayloadSupport' must cover the entire stored payload.
+--
+-- @since 0.7.0
+instance (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+      => R.Restrictable (AST binder sig) where
+  supportOf = Control.Monad.Free.Foil.Internal.supportOf
+
+  -- As in unsinkAST, the complete support justifies keeping the syntax
+  -- unchanged. A successful restriction of a disposable cache would not.
+  restrictAll t term = case R.restrictAll t (supportOf term) of
+    Left missing -> Left missing
+    Right _ -> Right (unsafeCoerce term)
+
+-- | A bound occurrence contributes nothing outside its binder. A free
+-- occurrence in the binder's type still counts, even at the same id.
+--
+-- @since 0.7.0
+instance (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
+      => R.Restrictable (ScopedAST binder sig) where
+  supportOf = supportOfScopedAST
+
+  -- The prefix fold checks fields in their own scopes before we reuse
+  -- the binder and body together.
+  restrictAll t scoped = case R.restrictAll t (supportOfScopedAST scoped) of
+    Left missing -> Left missing
+    Right _ -> Right (unsafeCoerce scoped)
 
 -- | Cut a term down to the scope of exactly the names it uses.
 --

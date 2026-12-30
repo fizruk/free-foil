@@ -2287,7 +2287,8 @@ instance BindPayload NoPayload e where
 -- | Payloads of type @t@ whose support (the names that occur free in them)
 -- can be computed, as 'Control.Monad.Free.Foil.supportOf' computes that of a
 -- term. 'Control.Monad.Free.Foil.supportOf' needs it for the payloads of its
--- binders.
+-- binders. Include every free name in the stored field. Restricting
+-- syntax reuses the whole field, including any cached values.
 --
 -- @since 0.7.0
 class PayloadSupport t where
