@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds       #-}
+{-# LANGUAGE EmptyCase       #-}
 {-# LANGUAGE GADTs           #-}
 {-# LANGUAGE KindSignatures  #-}
 {-# LANGUAGE MonoLocalBinds  #-}
@@ -17,6 +18,7 @@ module Control.Monad.Foil.Regions (
   Fresh, forgetBinder, bound, withGlobal, withLocal,
   withOpenedLocal, withCommonLocalBinder,
   withOpenedLocalNames, withOpenedLocalPattern,
+  withCommonLocalNames, withCommonLocalPatternBy,
 ) where
 
 import           Control.Applicative         ((<|>))
@@ -209,3 +211,42 @@ withOpenedLocalPattern s env field p k = do
   checkLocals s (F.nameBinderListOf p)
   pure $ F.withMappedPattern refreshLocal F.extendSubstitution F.sink field s env p $
     \env' out inner -> k (F.UnsafeFreshPattern out) inner env'
+
+-- | Open matching patterns without scoped fields at fresh local ids.
+-- As in 'F.withCommonNames', each binding position contributes a name
+-- even when a later binder hides it. Return 'Nothing' on a mismatch
+-- or on exhaustion.
+--
+-- @since 0.7.0
+withCommonLocalNames
+  :: (F.Distinct n, F.CoSinkable p, F.Align p, F.Payload p ~ F.NoPayload)
+  => F.Scope n -> p n l -> p n r
+  -> (forall m. F.DExt n m => F.FreshPattern p n m -> F.Scope m
+      -> F.Substitution F.Name l m -> F.Substitution F.Name r m -> a)
+  -> Maybe a
+withCommonLocalNames =
+  withCommonLocalPatternBy (\_ x _ -> absurd x) (\_ _ x -> absurd x)
+  where
+    absurd :: F.NoPayload i -> a
+    absurd x = case x of {}
+
+-- | Compare the fields as in 'F.withCommonPatternBy'. Keep the left
+-- pattern if every binder is local and fresh in its prefix. Otherwise
+-- rebuild it with 'withOpenedLocalPattern' and pair the right binders
+-- by position. Return 'Nothing' on a mismatch or on exhaustion.
+--
+-- Unlike 'withCommonLocalBinder', the compound operation chooses all
+-- ids from the left pattern and its successive scopes.
+--
+-- @since 0.7.0
+withCommonLocalPatternBy
+  :: (F.Distinct n, F.CoSinkable p, F.Align p)
+  => (forall i j. F.Correspondence i j -> F.Payload p i -> F.Payload p j -> Bool)
+  -> (forall i j. F.Distinct j => F.Scope j -> F.Substitution F.Name i j -> F.Payload p i -> F.Payload p j)
+  -> F.Scope n -> p n l -> p n r
+  -> (forall m. F.DExt n m => F.FreshPattern p n m -> F.Scope m
+      -> F.Substitution F.Name l m -> F.Substitution F.Name r m -> a)
+  -> Maybe a
+withCommonLocalPatternBy check rename =
+  F.withCommonPatternUsing (>= 0) check $ \s p k ->
+    join (withOpenedLocalPattern s F.identitySubst rename p k)
