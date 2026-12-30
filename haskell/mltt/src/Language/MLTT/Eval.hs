@@ -162,17 +162,26 @@ nf scope defs term = case whnf scope defs term of
     Node node -> etaReduce scope (Node (bimap nfScoped (nf scope defs) node))
   where
     nfScoped :: ScopedTerm' a n -> ScopedTerm' a n
+    nfScoped (ScopedAST pat@(PatternVar _ x) body)
+      -- For a single binder this check establishes distinctness, so
+      -- we can reuse the body without building a substitution.
+      | not (Foil.member (Foil.nameOf x) scope) =
+          case (Foil.assertExt x, Foil.assertDistinct x) of
+            (Foil.Ext, Foil.Distinct) -> ScopedAST pat
+              (nf (Foil.extendScope x scope) (extendDefs x defs) body)
     nfScoped (ScopedAST binder body) =
-      case (Foil.assertExt binder, Foil.assertDistinct binder) of
-        (Foil.Ext, Foil.Distinct) -> ScopedAST binder
-          (nf (Foil.extendScopePattern binder scope) (extendDefs binder defs) body)
+      -- A stored binder can shadow a free name in a definition. Refresh
+      -- it before weakening the definitions into the body.
+      Foil.withRefreshedPattern scope binder $ \under binder' scope' ->
+        let body' = substitute scope' (under Foil.identitySubst) body
+        in ScopedAST binder' (nf scope' (extendDefs binder' defs) body')
 
 -- | η-reduce a λ that does nothing but apply a term to the variable it binds.
 --
 -- @λ x ⇒ f x@ is @f@, provided @f@ does not use @x@ itself. That proviso is
--- exactly what free-foil's /restriction/ answers: 'unsinkAST' succeeds when the
--- function part of the body lives in the scope outside the binder, so the test
--- is a subset check on the support and a term that passes is not rebuilt.
+-- what free-foil's /restriction/ checks. We first refresh @x@ against the
+-- outer scope. Otherwise, if @x@ shadows an outer name, 'unsinkAST' would
+-- mistake occurrences of @x@ in @f@ for occurrences of that name.
 --
 -- This is η as a reduction rather than as an expansion, which is why it can sit
 -- in 'nf': contracting needs no types, whereas expanding would need to know
@@ -193,10 +202,11 @@ etaReduce :: Foil.Distinct n => Foil.Scope n -> Term' a n -> Term' a n
 etaReduce scope term = case term of
   Lam _loc (PatternVar _pos binder) (App _appLoc f (Var x))
     | x == Foil.nameOf binder ->
-        case (Foil.assertExt binder, Foil.assertDistinct binder) of
-          (Foil.Ext, Foil.Distinct) -> case unsinkAST scope f of
-            Just f' -> f'
-            Nothing -> term
+        Foil.withRefreshedPattern scope binder $ \under _ scope' ->
+          let f' = substitute scope' (under Foil.identitySubst) f
+          in case unsinkAST scope f' of
+            Just outer -> outer
+            Nothing    -> term
   _ -> term
 
 -- | Conversion: are two terms equal up to reduction and renaming of bound

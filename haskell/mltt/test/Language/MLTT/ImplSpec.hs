@@ -1,9 +1,12 @@
 {-# LANGUAGE DataKinds         #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Language.MLTT.ImplSpec (spec) where
 
 import qualified Control.Monad.Foil           as Foil
+import           Control.Monad.Free.Foil      (AST (Var), freeVarsOf)
 import           Data.Either                  (isLeft)
+import           Data.List                    (isPrefixOf)
 import           Data.String                  (fromString)
 import           Language.MLTT.Eval
 import qualified Language.MLTT.Impl           as Impl
@@ -72,6 +75,42 @@ spec = do
     it "distinguishes different normal forms" $
       conv Foil.emptyScope emptyDefs (term "λ x ⇒ x") (term "λ x ⇒ tt")
         `shouldBe` False
+
+  describe "conversion under shadowing" $ do
+    -- Adapt Nikolai Kudasov's square from ParametersSpec. Substituting z
+    -- under the binder of a gives x and a the same internal name.
+    let lhs = "let z = (λ w ⇒ λ x ⇒ g x x : A → A → A) in (λ a ⇒ z : A → A → A → A)"
+        checkRefl rhs = run (unlines
+          [ "module Shadow (A : 𝕌) (g : A → A → A)"
+          , "check refl ((" <> rhs <> " : A → A → A → A))"
+          , "  : Id(A → A → A → A, " <> lhs <> ", " <> rhs <> ")" ])
+
+    it "rejects refl when the first argument of g comes from the outer λ" $
+      checkRefl "λ a ⇒ λ w ⇒ g a" `shouldSatisfy` \case
+        [Impl.EnteredModule _, Impl.Failed err] -> "expected type: Id" `isPrefixOf` err
+        _ -> False
+
+    it "accepts refl when both arguments of g come from the inner λ" $
+      checkRefl "λ a ⇒ λ w ⇒ λ x ⇒ g x x" `shouldSatisfy` \case
+        [Impl.EnteredModule _, Impl.Checked{}] -> True
+        _ -> False
+
+    it "keeps a free when unfolding f = a under a λ that shadows a" $
+      Foil.withFresh Foil.emptyScope $ \f ->
+        let outer = Foil.extendScope f Foil.emptyScope
+        in Foil.withFresh outer $ \a ->
+          let scope = Foil.extendScope a outer
+              defs = Foil.addNameBinder a (Def Nothing)
+                   $ Foil.addNameBinder f (Def (Just (Var (Foil.nameOf a)))) Foil.emptyNameMap
+              lam = Lam () (PatternVar () a) (Var (Foil.sink (Foil.nameOf f)))
+          in freeVarsOf (nf scope defs (Foil.sink lam)) `shouldBe` [Foil.nameOf a]
+
+    it "keeps λ x ⇒ x x when etaReduce is called under a binder named like x" $
+      Foil.withFresh Foil.emptyScope $ \a ->
+        let scope = Foil.extendScope a Foil.emptyScope
+        in case etaReduce scope (Foil.sink (term "λ x ⇒ x x")) of
+          Lam{} -> pure ()
+          t     -> expectationFailure ("contracted to " <> show t)
 
   -- A definition keeps the binder names it was elaborated with, while the same
   -- λ written under one more binder gets the next names. So in the programs
