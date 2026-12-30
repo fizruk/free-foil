@@ -6,6 +6,9 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `addNameBinder` and `popNameBinder` now require a `FreshBinder`. Deleting a shadowing entry lost the outer binding and made `lookupName` fail.
+  - For a stored `NameBinder`, replace `addNameBinder b value env` with `insertNameBinder b value env`. Keep `env` for use after leaving the body. If you need to distinguish the cases, `classifyBinder scope b` gives either `Fresh f` for `addNameBinder` and `popNameBinder`, or `Shadows h` for `shadowNameBinder`. In the latter case `shadowedName h` identifies the hidden variable in `env`.
+- `withFreshBinder` now passes a `FreshBinder` to its continuation. Use `binderOf` to recover the `NameBinder`. The type of `withFresh` is unchanged.
 - `substitute`, `substituteRefreshed`, `substitutePattern`, `refreshAST`, `alphaEquivRefreshed` and the `RelMonad Name (AST binder sig)` instance require `BindPayload (Payload binder) (AST binder sig)`. For a concrete binder without payloads it is solved by the instance for `NoPayload`, with nothing to write. Code that is generic in the binder carries the constraint, as it carries `CoSinkable binder`.
 - `supportOf`, `supportOfScopedAST`, `freeVarsOf`, `freeVarsOfScopedAST`, `unsinkAST`, the functions that restrict a term to its support, and `freeVarsOfAnnotated` require `PayloadSupport (Payload binder)`, solved in the same way.
 - `relocateConstants` and `localsOf` require `Payload binder ~ NoPayload`. They copy patterns or collect their binders without visiting terms inside them. Keep such terms in the signature, as in the MLTT example.

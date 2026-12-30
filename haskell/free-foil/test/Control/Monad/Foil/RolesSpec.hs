@@ -139,6 +139,19 @@ spec = do
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
 
+  describe "binder evidence in a name map" $ do
+    it "cannot coerce a stored binder to either witness" $ do
+      rejected (coerce :: NameBinder n l -> FreshBinder n l)
+      rejected (coerce :: NameBinder n l -> ShadowingBinder n l)
+    it "rejects addNameBinder on an arbitrary binder" $
+      rejected (addNameBinder :: NameBinder n l -> Char -> NameMap n Char -> NameMap l Char)
+    it "rejects shadowNameBinder on a fresh binder" $
+      rejected (shadowNameBinder :: FreshBinder n l -> Char -> NameMap n Char -> NameMap l Char)
+    it "rejects popNameBinder on a shadowing binder" $
+      rejected (popNameBinder :: ShadowingBinder n l -> NameMap l Char -> NameMap n Char)
+    it "rejects popNameBinder on an arbitrary binder" $
+      rejected (popNameBinder :: NameBinder n l -> NameMap l Char -> NameMap n Char)
+
   describe "scope changes that remain possible" $ do
     it "sink moves a name to an extended scope" $
       withFresh emptyScope $ \x ->
@@ -154,4 +167,4 @@ spec = do
           Var x' -> nameId x' `shouldBe` nameId (nameOf x)
     it "coerce changes the values of a NameMap, keeping its scope" $
       withFresh emptyScope $ \x ->
-        map getSum (toList (valuesAsSum (addNameBinder x 1 emptyNameMap))) `shouldBe` [1]
+        map getSum (toList (valuesAsSum (insertNameBinder x 1 emptyNameMap))) `shouldBe` [1]

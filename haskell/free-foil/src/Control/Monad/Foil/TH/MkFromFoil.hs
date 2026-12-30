@@ -151,7 +151,7 @@ mkFromFoil termT nameT scopeT patternT = do
                     [ Match (ListP []) (NormalB (AppE (VarE 'error) (LitE (StringL "not enough fresh variables")))) []
                     , Match (InfixP (VarP var) '(:) (VarP vars))
                         (NormalB (LetE
-                          [ValD (VarP envi) (NormalB (AppE (AppE (AppE (VarE 'Foil.addNameBinder) (VarE xi)) (VarE var)) env')) []]
+                          [ValD (VarP envi) (NormalB (AppE (AppE (AppE (VarE 'Foil.insertNameBinder) (VarE xi)) (VarE var)) env')) []]
                           (go (i + 1) (VarE vars) (VarE envi) (AppE p (VarE var)) conParams)))
                         []
                     ]

@@ -51,10 +51,10 @@ import           Data.Bifunctor
 import           Data.Coerce        (coerce)
 import           Data.Functor.Compose (Compose (..))
 import           Data.Bifunctor.Tannen (Tannen (..))
-import           Data.IntMap
+import           Data.IntMap hiding (member)
 import qualified Data.IntMap        as IntMap
 import qualified Data.Map
-import           Data.IntSet
+import           Data.IntSet hiding (member)
 import qualified Data.IntSet        as IntSet
 import           Data.Kind          (Type)
 import qualified Data.Type.Equality as Type
@@ -106,13 +106,66 @@ type role Name nominal
 nameId :: Name l -> Id
 nameId (UnsafeName i) = i
 
--- | A name binder is a name that extends scope @n@ to a (larger) scope @l@.
+-- | A binder extends scope @n@ to scope @l@. It may shadow a name in @n@.
+-- Use 'classifyBinder' to check this against the outer scope.
 --
 -- @since 0.0.1
 newtype NameBinder (n :: S) (l :: S) =
   UnsafeNameBinder (Name l)
     deriving newtype (NFData, Eq, Ord, Show)
 type role NameBinder nominal nominal
+
+-- | A binder whose name is absent from its immediate outer scope.
+-- Earlier binders in that scope may still shadow one another.
+--
+-- @since 0.7.0
+newtype FreshBinder n l = UnsafeFreshBinder (NameBinder n l)
+type role FreshBinder nominal nominal
+
+-- | A binder that hides a name in its immediate outer scope.
+--
+-- @since 0.7.0
+newtype ShadowingBinder n l = UnsafeShadowingBinder (NameBinder n l)
+type role ShadowingBinder nominal nominal
+
+-- | The two possible results of entering a binder in a scope.
+--
+-- @since 0.7.0
+data BinderCase n l
+  = Fresh (FreshBinder n l)
+  | Shadows (ShadowingBinder n l)
+
+-- | Check a stored binder against the scope just outside its body.
+-- For example, weakening a closed identity function preserves the name
+-- of its binder, which may now shadow a variable in the larger scope.
+--
+-- @since 0.7.0
+classifyBinder :: Scope n -> NameBinder n l -> BinderCase n l
+classifyBinder scope binder
+  | member (nameOf binder) scope = Shadows (UnsafeShadowingBinder binder)
+  | otherwise                    = Fresh (UnsafeFreshBinder binder)
+
+-- | Forget the freshness of a binder.
+--
+-- @since 0.7.0
+binderOf :: FreshBinder n l -> NameBinder n l
+binderOf (UnsafeFreshBinder binder) = binder
+
+-- | The variable hidden by this binder. Look it up in the outer map
+-- before entering the body.
+--
+-- @since 0.7.0
+shadowedName :: ShadowingBinder n l -> Name n
+shadowedName (UnsafeShadowingBinder binder) = UnsafeName (nameId (nameOf binder))
+
+-- | A fresh step preserves distinctness if the outer scope is distinct.
+--
+-- @since 0.7.0
+withFreshExt :: Distinct n => FreshBinder n l -> (DExt n l => r) -> r
+-- Force the witness before supplying evidence. Neither assertion inspects it.
+withFreshExt (UnsafeFreshBinder binder) k = binder `seq`
+  case (assertExt binder, assertDistinct binder) of
+    (Ext, Distinct) -> k
 
 -- | An empty scope (without any names).
 --
@@ -129,10 +182,8 @@ member (UnsafeName name) (UnsafeScope s) = rawMember name s
 -- ** Extending scopes
 
 -- | \(O(\min(n,W))\).
--- Extend a scope with one name (safely).
--- Note that as long as the foil is used as intended,
--- the name binder is guaranteed to introduce a name
--- that does not appear in the initial scope.
+-- Extend a scope with one binder. If it shadows an outer variable,
+-- the set of visible names stays the same.
 --
 -- @since 0.0.1
 {-# INLINABLE extendScope #-}
@@ -221,15 +272,17 @@ compNamesOf (NamesOf xs) (NamesOf ys) =
 
 -- ** Refreshing binders
 
--- | Allocate a fresh binder for a given scope.
+-- | Allocate a fresh binder even if the scope already contains shadowing.
+-- Since 0.7.0 the continuation receives a 'FreshBinder'. Use 'binderOf'
+-- to obtain the underlying 'NameBinder'.
 --
 -- @since 0.0.1
 {-# INLINABLE withFreshBinder #-}
 withFreshBinder
   :: Scope n
-  -> (forall l. NameBinder n l -> r) -> r
+  -> (forall l. FreshBinder n l -> r) -> r
 withFreshBinder (UnsafeScope scope) cont =
-  cont binder
+  cont (UnsafeFreshBinder binder)
   where
     binder = UnsafeNameBinder (UnsafeName (rawFreshName scope))
 
@@ -240,7 +293,8 @@ withFreshBinder (UnsafeScope scope) cont =
 withFresh
   :: Distinct n => Scope n
   -> (forall l. DExt n l => NameBinder n l -> r) -> r
-withFresh scope cont = withFreshBinder scope (`unsafeAssertFresh` cont)
+withFresh scope cont = withFreshBinder scope $ \fresh ->
+  unsafeAssertFresh (binderOf fresh) cont
 
 -- | Safely produce a fresh name binder, allocated within a given range.
 --
@@ -2263,7 +2317,7 @@ nameMapToSubstitution (NameMap m) = (UnsafeSubstitution m)
 nameMapToScope :: NameMap n a -> Scope n
 nameMapToScope (NameMap m) = UnsafeScope (IntMap.keysSet m)
 
--- | Extend a map with multiple mappings (by repeatedly applying 'addNameBinder').
+-- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
 -- Note that the input list is expected to have __at least__ the same number of elements
 -- as there are binders in the input pattern (generalized binder).
@@ -2273,7 +2327,7 @@ nameMapToScope (NameMap m) = UnsafeScope (IntMap.keysSet m)
 addNameBinders :: CoSinkable binder => binder n l -> [a] -> NameMap n a -> NameMap l a
 addNameBinders pat = addNameBinderList (nameBinderListOf pat)
 
--- | Extend a map with multiple mappings (by repeatedly applying 'addNameBinder').
+-- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
 -- Note that the input list is expected to have __at least__ the same number of elements
 -- as there are binders in the input name binder list.
@@ -2284,7 +2338,7 @@ addNameBinders pat = addNameBinderList (nameBinderListOf pat)
 addNameBinderList :: NameBinderList n l -> [a] -> NameMap n a -> NameMap l a
 addNameBinderList NameBinderListEmpty _ = id
 addNameBinderList (NameBinderListCons binder binders) (x:xs) =
-  addNameBinderList binders xs . addNameBinder binder x
+  addNameBinderList binders xs . insertNameBinder binder x
 addNameBinderList _ [] = error "cannot add a binder to NameMap since the value list does not have enough elements"
 
 -- | Looking up a name should always succeed.
@@ -2298,22 +2352,38 @@ lookupName name (NameMap m) =
     Nothing -> error "impossible: unknown name in a NameMap"
     Just x  -> x
 
--- | Extending a map with a single mapping.
---
--- Note that the scope parameter of the result differs from the initial map.
+-- | Add an entry for a fresh binder. The map gains one visible name.
+-- Since 0.7.0 this requires a 'FreshBinder'. For an arbitrary 'NameBinder'
+-- use 'insertNameBinder'.
 --
 -- @since 0.0.1
-addNameBinder :: NameBinder n l -> a -> NameMap n a -> NameMap l a
-addNameBinder name x (NameMap m) = NameMap (IntMap.insert (nameId (nameOf name)) x m)
+addNameBinder :: FreshBinder n l -> a -> NameMap n a -> NameMap l a
+addNameBinder fresh = insertNameBinder (binderOf fresh)
 
--- | Remove the mapping for a binder, shrinking the map back to the outer scope.
+-- | Enter any binder, replacing the entry it shadows, if any.
+-- Keep the outer map for use after leaving the body.
 --
--- This is the inverse of 'addNameBinder', and is what a type checker wants when
--- it leaves a binder it has entered.
+-- @since 0.7.0
+insertNameBinder :: NameBinder n l -> a -> NameMap n a -> NameMap l a
+insertNameBinder binder x (NameMap m) = NameMap (IntMap.insert (nameId (nameOf binder)) x m)
+
+-- | Replace the entry of 'shadowedName' with one for the inner variable.
+-- The number of visible names stays the same.
+--
+-- @since 0.7.0
+shadowNameBinder :: ShadowingBinder n l -> a -> NameMap n a -> NameMap l a
+shadowNameBinder (UnsafeShadowingBinder binder) = insertNameBinder binder
+
+-- | Undo a fresh insertion. Since 0.7.0 this requires a 'FreshBinder'.
+-- Deleting a shadowing entry would lose the outer binding.
+--
+-- >>> withFreshBinder emptyScope $ \x -> Prelude.null (popNameBinder x (addNameBinder x 'x' emptyNameMap))
+-- True
 --
 -- @since 0.3.1
-popNameBinder :: NameBinder n l -> NameMap l a -> NameMap n a
-popNameBinder binder (NameMap m) = NameMap (IntMap.delete (nameId (nameOf binder)) m)
+popNameBinder :: FreshBinder n l -> NameMap l a -> NameMap n a
+popNameBinder fresh (NameMap m) =
+  NameMap (IntMap.delete (nameId (nameOf (binderOf fresh))) m)
 
 -- | Allocate a fresh binder for each element of a list, binding each element to
 -- its binder in the map.
@@ -2365,7 +2435,7 @@ withFreshNameBinderListIn range xs0 scope0 nameMap0 cont =
         go xs
            (extendScope binder scope)
            (snocNameBinderList binders binder)
-           (addNameBinder binder x nameMap)
+           (insertNameBinder binder x nameMap)
            cont'
 
 -- * Raw types and operations
