@@ -121,6 +121,13 @@ spec = do
       withDependent $ \tele ->
         map Foil.nameId (Foil.namesOfPattern tele) `shouldBe` binderNames tele
 
+    it "keeps x's type equal to A in the final scope of (A : 𝕌) (x : A)" $
+      withDependent $ \tele -> case telescopeParams tele of
+        [Param _ a _, Param _ x (Var ty)] -> do
+          [Foil.nameId a, Foil.nameId x] `shouldBe` [0, 1]
+          ty `shouldBe` a
+        _ -> expectationFailure "expected two parameters with a dependent type"
+
     it "all extend the ambient scope" $
       withDependent $ \tele ->
         let scope = Foil.extendScopePattern tele Foil.emptyScope
