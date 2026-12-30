@@ -144,6 +144,10 @@ spec = do
       withChain $ \chain ->
         (binders chain, payloads chain) `shouldBe` ([1, 2], [0, 1])
 
+    it "visits both fields when folding the chain" $
+      withChain $ \chain ->
+        Foil.foldMapPayloads (const [()]) chain `shouldBe` [(), ()]
+
     it "keeps its payloads when no binder is refreshed" $
       withChain $ \chain ->
         refreshChain Foil.emptyScope chain $ \chain' ->
