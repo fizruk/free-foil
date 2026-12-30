@@ -661,13 +661,16 @@ withParams
   -> [Raw.Param]
   -> (String -> r)        -- ^ A parameter's type or value did not resolve.
   -> (forall p. Foil.DExt n p
-        => ParamTelescope Raw.BNFC'Position n p -> Env p -> r)
+        => Foil.FreshPattern (ParamTelescope Raw.BNFC'Position) n p -> Env p -> r)
   -> r
 withParams env0 params onErr cont =
   case foldM manifest (envManifest env0)
          [(loc, x, ty, v) | Raw.AManifest loc x ty v <- params] of
     Left err    -> onErr err
-    Right table -> go env0 { envManifest = table } params cont
+    Right table -> go env0 { envManifest = table } params $ \tele envP ->
+      case Foil.checkFreshPattern (ctxScope (envCtx env0)) tele of
+        Nothing -> onErr "module parameter shadows an existing binder id"
+        Just fresh -> cont fresh envP
   where
     -- The manifest values, in order, each elaborated with the ones before it in
     -- scope: an earlier manifest field is an abbreviation for an ambient term,

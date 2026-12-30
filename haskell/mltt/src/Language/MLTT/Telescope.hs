@@ -90,15 +90,15 @@ discharge
   :: forall a n l. (Foil.Distinct n, Foil.Distinct l)
   => a                        -- ^ The position to put on the abstractions introduced.
   -> Foil.Scope n             -- ^ The module's scope, which the result lives in.
-  -> ParamTelescope a n l
+  -> Foil.FreshPattern (ParamTelescope a) n l
   -> Maybe (Foil.NameSet l)   -- ^ A declared set of parameters, if there is one.
   -> Term' a l                -- ^ The declaration's type, checked with parameters in scope.
   -> Term' a l                -- ^ Its value, likewise.
   -> Either [Raw.VarIdent] (Discharged a n)
-discharge loc scope tele declared ty value
+discharge loc scope fresh declared ty value
   | not (null missing) = Left missing
   | otherwise =
-      Foil.withThinnedNameBinderList keep (telescopeBinders tele) $
+      Foil.withThinnedNameBinderList keep fresh $
         \(thinned :: Foil.NameBinderList n m) ->
           let scopeM = Foil.extendScopePattern thinned scope
            in case (unsinkAST scopeM ty, unsinkAST scopeM value,
@@ -109,7 +109,7 @@ discharge loc scope tele declared ty value
                 -- is what 'missing' being empty says.
                 _ -> Left needs
   where
-    params = telescopeParams tele
+    params = telescopeParams (Foil.patternOf fresh)
 
     -- The support of the declaration, closed under the parameter types. Two
     -- walks of the term, whatever the number of parameters.
@@ -148,8 +148,9 @@ discharge loc scope tele declared ty value
     build scope' binders paramsM tyM valueM = case (binders, paramsM) of
       (Foil.NameBinderListEmpty, _) -> Right (Discharged tyM valueM [])
       (Foil.NameBinderListCons binder rest, (name, paramTyM) : ps) ->
-        case (Foil.assertExt binders, Foil.assertDistinct binder) of
-          (Foil.Ext, Foil.Distinct) -> case unsinkAST scope' paramTyM of
+        case (Foil.assertExt binders, Foil.classifyBinder scope' binder) of
+          (_, Foil.Shadows _) -> Left needs
+          (Foil.Ext, Foil.Fresh b) -> Foil.withFreshExt b $ case unsinkAST scope' paramTyM of
             Nothing -> Left needs
             Just paramTy -> do
               inner <- build (Foil.extendScope binder scope') rest ps tyM valueM

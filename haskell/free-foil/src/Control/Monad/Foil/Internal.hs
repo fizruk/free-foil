@@ -1279,7 +1279,15 @@ rawNameBinderList NameBinderListEmpty = []
 rawNameBinderList (NameBinderListCons binder binders) =
   nameId (nameOf binder) : rawNameBinderList binders
 
--- | Keep only those binders of a list whose names are in a given set.
+-- | Keep the selected binders of a fresh pattern in their original order.
+-- Check the whole pattern with 'checkFreshPattern' before selecting names.
+-- In the scope of @a₀@, retaining a stored @x₀@ would capture a reference
+-- to @a₀@ weakened into the result. Dropping @x₀@ would instead invalidate
+-- weakening from the result to the original inner scope.
+--
+-- > case checkFreshPattern scope chain of
+-- >   Nothing    -> Nothing
+-- >   Just fresh -> withThinnedNameBinderList keep fresh (\bs -> Just (map nameId (namesOfPattern bs)))
 --
 -- This is the /thinning/ of a chain of binders, and it is what turns a support
 -- into a smaller chain in one step. The alternative, asking
@@ -1287,11 +1295,9 @@ rawNameBinderList (NameBinderListCons binder binders) =
 -- every binder whether the term can do without it, walks the term once per
 -- binder, whereas a caller can compute the support once and thin against it.
 --
--- The thinned scope @m@ is produced rather than given, because there is nothing
--- to give: a term\'s relevant scope (see @withRelevantScope@) is a subset of
--- @l@ and generally not an extension of @n@, since a term need not use
--- everything already in scope. What comes back is @n@ extended by the binders
--- that survived, with @Ext n m@ and @Ext m l@ to place it between the two.
+-- The result extends the original scope @n@ by the retained binders.
+-- Freshness of the entire chain gives @DExt n m@ and @DExt m l@, so
+-- the caller can weaken into the thinned scope and from there into @l@.
 --
 -- The set is taken as given. For a chain whose binders carry types, or anything
 -- else living in the intermediate scopes, the caller has to close the set under
@@ -1301,14 +1307,15 @@ rawNameBinderList (NameBinderListCons binder binders) =
 --
 -- @since 0.4.0
 withThinnedNameBinderList
-  :: forall n l r. Distinct n
-  => NameSet l            -- ^ Names to keep, closed under whatever the binders carry.
-  -> NameBinderList n l   -- ^ The chain to thin.
-  -> (forall m. (Ext n m, Ext m l, Distinct m) => NameBinderList n m -> r)
+  :: forall n l r p. (Distinct n, CoSinkable p)
+  => NameSet l           -- ^ Names to keep, closed under dependencies.
+  -> FreshPattern p n l  -- ^ Every binder is fresh for its prefix.
+  -> (forall m. (DExt n m, DExt m l) => NameBinderList n m -> r)
   -> r
-withThinnedNameBinderList (UnsafeNameSet keep) binders cont =
-    unsafeAssertThinned @n @l
-      (go (Prelude.filter (`IntSet.member` keep) (rawNameBinderList binders))) cont
+withThinnedNameBinderList (UnsafeNameSet keep) fresh cont =
+  withFreshPatternExt fresh $
+    let ids = rawNameBinderList (nameBinderListOf (patternOf fresh))
+    in unsafeAssertThinned @n @l (go (Prelude.filter (`IntSet.member` keep) ids)) cont
   where
     go :: forall m m'. [RawName] -> NameBinderList m m'
     go []       = unsafeCoerce NameBinderListEmpty

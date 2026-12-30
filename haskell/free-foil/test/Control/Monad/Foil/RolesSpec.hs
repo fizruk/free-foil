@@ -83,6 +83,10 @@ scopeUnionWhole = coerce
 rejected :: a -> Expectation
 rejected x = shouldNotTypecheck (x `seq` ())
 
+-- This call used to certify a shadowing binder in the retained chain.
+thinUnchecked :: Distinct n => NameBinderList n l -> ()
+thinUnchecked chain = withThinnedNameBinderList (nameSetOfPattern chain) chain (const ())
+
 -- * Coercions that keep the scope (these typecheck)
 
 -- | A user newtype over names, as a generated single-binder pattern is.
@@ -183,6 +187,9 @@ spec = do
     it "cannot coerce a stored binder to either witness" $ do
       rejected (coerce :: NameBinder n l -> FreshBinder n l)
       rejected (coerce :: NameBinder n l -> ShadowingBinder n l)
+    it "rejects thinning a raw binder list" $
+      withFresh emptyScope $ \x ->
+        rejected (thinUnchecked (NameBinderListCons x NameBinderListEmpty))
     it "cannot forge a fresh pattern or change its scopes" $ do
       rejected (coerce :: NameBinderList n l -> FreshPattern NameBinderList n l)
       rejected (coerce :: FreshPattern NameBinderList n l -> FreshPattern NameBinderList m l)

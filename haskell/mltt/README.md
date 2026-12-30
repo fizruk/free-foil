@@ -205,12 +205,12 @@ live and where the next module starts. `Language.MLTT.Telescope` takes the
 support of the type and of the value, once each, and closes that set under the
 parameter types: keeping `(x : A)` puts `A` into it, and one pass from the
 inside out settles that, since a parameter's type mentions only the parameters
-before it. Free-foil's `withThinnedNameBinderList` then cuts the chain of
-binders down to the closed set in one step, and the abstractions are rebuilt
-along the thinned chain, restricting each kept parameter type and the body into
-it with `unsinkAST`. So the used set is not declared and believed, and the term
-is walked a fixed number of times rather than once per parameter, which asking
-`unsinkAST` at every parameter in turn would do.
+before it. `withParams` checks each binder against its prefix and passes
+the resulting `FreshPattern` to `discharge`. This lets `withThinnedNameBinderList`
+cut the chain of binders down to the closed set in one step. We use `unsinkAST`
+to restrict the body and the retained parameter types to the smaller scope,
+then rebuild the abstractions along the thinned chain. The number of traversals
+of the body is independent of the number of parameters.
 
 ## Named telescopes and `include`
 
