@@ -5,14 +5,8 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 -- | A telescope as a foil pattern.
 --
--- The interesting property is the one the foil's pattern API does not give for
--- free. A telescope carries a payload per step, and refreshing the telescope
--- has to rename the payloads along with the binders, since a payload may
--- mention the binders before it. 'Control.Monad.Foil.withPattern' relates the
--- telescope's own scope to the ambient one only through the binders it hands
--- back, so the renaming is recovered from those, and the tests below pin both
--- halves of that: the payload follows a renamed binder, and it is left alone
--- when nothing is renamed.
+-- The second type in @(A : 𝕌) (x : A)@ must follow the first binder
+-- when it is refreshed.
 module Language.MLTT.TelescopeSpec (spec) where
 
 import qualified Control.Monad.Foil           as Foil
@@ -83,19 +77,17 @@ withClashingScope cont =
     let scope1 = Foil.extendScope b0 Foil.emptyScope
      in Foil.withFresh scope1 $ \b1 -> cont (Foil.extendScope b1 scope1)
 
--- | Refresh a telescope, fixing the expression type that
--- 'Foil.withRefreshedPattern' leaves for the caller to choose.
+-- | A closed telescope has no outer names to substitute.
 withRefreshedTelescope
-  :: Foil.Distinct o
+  :: forall o l r. Foil.Distinct o
   => Foil.Scope o
-  -> ParamTelescope Raw.BNFC'Position n l
+  -> ParamTelescope Raw.BNFC'Position Foil.VoidS l
   -> (forall o'. Foil.DExt o o'
         => ParamTelescope Raw.BNFC'Position o o' -> r)
   -> r
 withRefreshedTelescope scope tele cont =
-  Foil.withRefreshedPattern scope tele $
-    \(_ :: Foil.Substitution Term n' o -> Foil.Substitution Term l' o') tele' _scope' ->
-      cont tele'
+  Foil.withSubstitutedPattern Foil.substitutePayload scope
+    (Foil.voidSubst :: Foil.Substitution Term Foil.VoidS o) tele $ \_ tele' _ -> cont tele'
 
 -- | The raw names of the binders, outermost first.
 binderNames :: Telescope label e n l -> [Foil.RawName]

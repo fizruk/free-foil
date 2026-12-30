@@ -88,6 +88,7 @@ module Control.Monad.Foil (
   supportUnderWith,
   supportUnder,
   withSubstitutedPattern,
+  extendSubstitution,
   refreshBinder,
   freshBinder,
   -- ** Transporting a pattern's payloads

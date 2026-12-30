@@ -7,7 +7,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 -- | The laws of "Control.Monad.Foil.Laws" for telescopes, and one law that
 -- only patterns with payloads have: refreshing a telescope transports its
--- payloads along the refreshed binders ('Foil.PatternTransport'). Payloads
+-- payloads along the refreshed binders. Payloads
 -- are names or terms of the λ-calculus of "Control.Monad.Free.Foil.Example".
 module Control.Monad.Foil.TelescopeLawsSpec (spec) where
 
@@ -17,7 +17,7 @@ import           Test.QuickCheck
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Internal           (Name (..))
 import           Control.Monad.Foil.Laws
-import           Control.Monad.Foil.Relative           (RelMonad)
+import           Control.Monad.Foil.Relative           (RelMonad, liftRM)
 import           Control.Monad.Foil.Telescope          (Telescope (..))
 import           Control.Monad.Free.Foil               (AST (..), substitute)
 import           Control.Monad.Free.Foil.Example       (Expr, ExprF, pattern AppE, pattern LamE)
@@ -84,8 +84,8 @@ decode f k t
       Just (Decoded (TelescopeCons () payload binder tele) body)
   | otherwise = Nothing
 
--- | Refreshing a telescope with 'withRefreshedPattern', and its body with
--- the substitution it returns, gives an α-variant. The telescope is built
+-- | Refreshing a telescope under the identity and applying the resulting
+-- substitution to its body gives an α-variant. The telescope is built
 -- in a scope @n@ and sunk (through its encoding) into an extension @o@ of
 -- @n@ that binds the names of its binders, so that every binder clashes.
 transportLaw
@@ -98,12 +98,18 @@ transportLaw toE fromE genE =
     case decode fromE k enc of
       Nothing -> counterexample "the encoding does not decode" False
       Just (Decoded tele body) ->
-        withRefreshedPattern scopeO tele $ \extend tele' scope' ->
-          let body' = substitute scope' (extend identitySubst) body
+        withSubstitutedPattern renameField scopeO identitySubst tele $ \env tele' scope' ->
+          let body' = substitute scope' env body
               refreshed = encode toE tele' body'
            in counterexample ("refreshed = " <> showAST sg refreshed) $
                 alphaEqNameless nameBinderNames enc refreshed
   where
+    -- Extending the identity only inserts variables, even for term fields.
+    renameField :: (Distinct o, RelMonad Name a) => Scope o -> Substitution Expr i o -> a i -> a o
+    renameField scope env = liftRM scope (lookupSubstWith id asName env)
+    asName (Var x) = x
+    asName _ = error "expected a renaming"
+
     genCase = do
       SomeCtx n <- genCtx
       PatIn tele <- genTelescope genE n
@@ -130,9 +136,9 @@ spec :: Spec
 spec = do
   describe "Telescope () Name" $ do
     coSinkableSpec telescopeNames (genTelescope genNamePayload) extensionByCoercion
-    law Holds "withRefreshedPattern transports payloads along refreshed binders" $
+    law Holds "withSubstitutedPattern transports payloads along refreshed binders" $
       transportLaw Var (\case Var x -> Just x; _ -> Nothing) genNamePayload
   describe "Telescope () Expr" $ do
     coSinkableSpec telescopeNames (genTelescope genTermPayload) extensionByCoercion
-    law Holds "withRefreshedPattern transports payloads along refreshed binders" $
+    law Holds "withSubstitutedPattern transports payloads along refreshed binders" $
       transportLaw id Just genTermPayload
