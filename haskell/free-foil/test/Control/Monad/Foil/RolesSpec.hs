@@ -21,6 +21,7 @@ import           Test.ShouldNotTypecheck   (shouldNotTypecheck)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks
 import           Control.Monad.Foil.Restriction (Target)
+import           Control.Monad.Foil.Telescope (Telescope (..), Thinned, thin)
 import qualified Control.Monad.Foil.Regions as R
 
 -- * Coercions that change a scope index (none of these typecheck)
@@ -87,6 +88,9 @@ rejected x = shouldNotTypecheck (x `seq` ())
 -- This call used to certify a shadowing binder in the retained chain.
 thinUnchecked :: Distinct n => NameBinderList n l -> ()
 thinUnchecked chain = withThinnedNameBinderList (nameSetOfPattern chain) chain (const ())
+
+thinStored :: Telescope () Name VoidS l -> ()
+thinStored tel = thin emptyScope tel emptyNameSet `seq` ()
 
 -- * Coercions that keep the scope (these typecheck)
 
@@ -191,6 +195,10 @@ spec = do
     it "rejects thinning a raw binder list" $
       withFresh emptyScope $ \x ->
         rejected (thinUnchecked (NameBinderListCons x NameBinderListEmpty))
+    it "rejects thinning a stored telescope and changing either endpoint" $ do
+      rejected (thinStored TelescopeEmpty)
+      rejected (coerce :: Thinned () Name n l -> Thinned () Name m l)
+      rejected (coerce :: Thinned () Name n l -> Thinned () Name n m)
     it "cannot forge a restriction target or change either scope" $ do
       rejected (coerce :: NameSet l -> Target n l)
       rejected (coerce :: Scope n -> Target n l)
