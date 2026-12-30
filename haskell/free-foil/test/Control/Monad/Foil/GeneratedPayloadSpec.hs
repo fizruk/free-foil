@@ -34,6 +34,20 @@ instance SinkableK Wild
 instance HasNameBinders Wild
 instance CoSinkable Wild
 
+-- Keep each deferred error in the expression forced by its own test.
+tele :: Telescope String Expr VoidS VoidS
+tele = TelescopeEmpty
+
+delayed, forced, functional :: ()
+delayed = withRefreshedPattern emptyScope tele use
+forced = withFreshPattern emptyScope tele use
+functional = withRefreshedPattern' emptyScope tele $ \extend _ _ ->
+  extend (Var :: Name VoidS -> Expr VoidS) `seq` ()
+
+use :: (Substitution Expr VoidS VoidS -> Substitution Expr VoidS l)
+    -> Telescope String Expr VoidS l -> Scope l -> ()
+use extend _ _ = extend voidSubst `seq` ()
+
 spec :: Spec
 spec = do
   it "deriveCoSinkable rejects a nested pattern with scoped fields" $
@@ -42,15 +56,12 @@ spec = do
     evaluate (foldMapPayloads (const [()]) Wild) `shouldThrow` payloadError
   describe "a telescope needs the substitution before its first field" $ do
     it "rejects withRefreshedPattern" $
-      evaluate (withRefreshedPattern emptyScope tele use) `shouldThrow` payloadError
+      evaluate delayed `shouldThrow` payloadError
     it "rejects withFreshPattern" $
-      evaluate (withFreshPattern emptyScope tele use) `shouldThrow` payloadError
+      evaluate forced `shouldThrow` payloadError
     it "rejects functional withRefreshedPattern'" $
-      evaluate (withRefreshedPattern' emptyScope tele useFunction) `shouldThrow` payloadError
+      evaluate functional `shouldThrow` payloadError
   where
-    tele = TelescopeEmpty :: Telescope String Expr VoidS VoidS
-    use extend _ _ = extend (voidSubst :: Substitution Expr VoidS VoidS) `seq` ()
-    useFunction extend _ _ = extend (Var :: Name VoidS -> Expr VoidS) `seq` ()
     payloadError (TypeError msg) = "NoPayload" `isInfixOf` msg
     open = withSubstitutedPattern substitutePayload emptyScope
       (voidSubst :: Substitution Expr VoidS VoidS) (Wrap TelescopeEmpty) $
