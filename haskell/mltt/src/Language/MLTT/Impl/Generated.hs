@@ -160,8 +160,7 @@ instance Show (Term' a n) where show = Raw.printTree . fromTerm'
 -- the definition\'s own name is allocated, so @def f := λ x ⇒ x@ gives both @f@
 -- and the @x@ it binds the raw name 0.
 fromTermWith
-  :: Foil.Distinct n
-  => (Int -> Raw.VarIdent)          -- ^ Name a bound variable, from its index.
+  :: (Int -> Raw.VarIdent)          -- ^ Name a bound variable, from its index.
   -> Foil.NameMap n Raw.VarIdent    -- ^ Name a variable free in the whole term.
   -> Term' a n
   -> Raw.Term' a
@@ -171,24 +170,21 @@ fromTermWith bound names =
 
 -- | Print a term, naming free and bound variables separately.
 showTermWith
-  :: Foil.Distinct n
-  => (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> String
+  :: (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> String
 showTermWith bound names = Raw.printTree . fromTermWith bound names
 
 -- | 'fromTermWith', with one naming function covering both the binder
 -- occurrences (through the generated 'fromPattern'With') and the
 -- bound-variable references.
 fromTermNamed
-  :: Foil.Distinct n
-  => (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> Raw.Term' a
+  :: (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> Raw.Term' a
 fromTermNamed bound names =
   convertFromASTWith fromTerm'Sig rawVar (fromPattern'With bound) rawScopedTerm
     (`Foil.lookupName` names) bound
 
 -- | Print a term with one naming function for everything bound.
 showTermNamed
-  :: Foil.Distinct n
-  => (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> String
+  :: (Int -> Raw.VarIdent) -> Foil.NameMap n Raw.VarIdent -> Term' a n -> String
 showTermNamed bound names = Raw.printTree . fromTermNamed bound names
 
 -- * Convenient monomorphic synonyms
