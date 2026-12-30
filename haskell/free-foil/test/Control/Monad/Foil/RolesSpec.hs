@@ -158,4 +158,4 @@ spec = do
           Var x' -> nameId x' `shouldBe` nameId (nameOf x)
     it "coerce changes the values of a NameMap, keeping its scope" $
       withFresh emptyScope $ \x ->
-        map getSum (toList (valuesAsSum (addNameBinder x 1 emptyNameMap))) `shouldBe` [1]
+        map getSum (toList (valuesAsSum (insertNameBinder x 1 emptyNameMap))) `shouldBe` [1]

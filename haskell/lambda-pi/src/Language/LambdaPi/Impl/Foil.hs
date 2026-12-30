@@ -341,7 +341,7 @@ fromFoilPattern freshVars env pattern cont =
     PatternVar z ->
       case freshVars of
         []   -> error "not enough fresh variables!"
-        x:xs -> cont xs (addNameBinder z x env) (Raw.PatternVar loc x)
+        x:xs -> cont xs (insertNameBinder z x env) (Raw.PatternVar loc x)
     PatternPair l r ->
       fromFoilPattern freshVars env l $ \freshVars' env' l' ->
         fromFoilPattern freshVars' env' r $ \freshVars'' env'' r' ->

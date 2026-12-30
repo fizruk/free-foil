@@ -2317,7 +2317,7 @@ nameMapToSubstitution (NameMap m) = (UnsafeSubstitution m)
 nameMapToScope :: NameMap n a -> Scope n
 nameMapToScope (NameMap m) = UnsafeScope (IntMap.keysSet m)
 
--- | Extend a map with multiple mappings (by repeatedly applying 'addNameBinder').
+-- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
 -- Note that the input list is expected to have __at least__ the same number of elements
 -- as there are binders in the input pattern (generalized binder).
@@ -2327,7 +2327,7 @@ nameMapToScope (NameMap m) = UnsafeScope (IntMap.keysSet m)
 addNameBinders :: CoSinkable binder => binder n l -> [a] -> NameMap n a -> NameMap l a
 addNameBinders pat = addNameBinderList (nameBinderListOf pat)
 
--- | Extend a map with multiple mappings (by repeatedly applying 'addNameBinder').
+-- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
 -- Note that the input list is expected to have __at least__ the same number of elements
 -- as there are binders in the input name binder list.
@@ -2338,7 +2338,7 @@ addNameBinders pat = addNameBinderList (nameBinderListOf pat)
 addNameBinderList :: NameBinderList n l -> [a] -> NameMap n a -> NameMap l a
 addNameBinderList NameBinderListEmpty _ = id
 addNameBinderList (NameBinderListCons binder binders) (x:xs) =
-  addNameBinderList binders xs . addNameBinder binder x
+  addNameBinderList binders xs . insertNameBinder binder x
 addNameBinderList _ [] = error "cannot add a binder to NameMap since the value list does not have enough elements"
 
 -- | Looking up a name should always succeed.
@@ -2352,22 +2352,38 @@ lookupName name (NameMap m) =
     Nothing -> error "impossible: unknown name in a NameMap"
     Just x  -> x
 
--- | Extending a map with a single mapping.
---
--- Note that the scope parameter of the result differs from the initial map.
+-- | Add an entry for a fresh binder. The map gains one visible name.
+-- Since 0.7.0 this requires a 'FreshBinder'. For an arbitrary 'NameBinder'
+-- use 'insertNameBinder'.
 --
 -- @since 0.0.1
-addNameBinder :: NameBinder n l -> a -> NameMap n a -> NameMap l a
-addNameBinder name x (NameMap m) = NameMap (IntMap.insert (nameId (nameOf name)) x m)
+addNameBinder :: FreshBinder n l -> a -> NameMap n a -> NameMap l a
+addNameBinder fresh = insertNameBinder (binderOf fresh)
 
--- | Remove the mapping for a binder, shrinking the map back to the outer scope.
+-- | Enter any binder, replacing the entry it shadows, if any.
+-- Keep the outer map for use after leaving the body.
 --
--- This is the inverse of 'addNameBinder', and is what a type checker wants when
--- it leaves a binder it has entered.
+-- @since 0.7.0
+insertNameBinder :: NameBinder n l -> a -> NameMap n a -> NameMap l a
+insertNameBinder binder x (NameMap m) = NameMap (IntMap.insert (nameId (nameOf binder)) x m)
+
+-- | Replace the entry of 'shadowedName' with one for the inner variable.
+-- The number of visible names stays the same.
+--
+-- @since 0.7.0
+shadowNameBinder :: ShadowingBinder n l -> a -> NameMap n a -> NameMap l a
+shadowNameBinder (UnsafeShadowingBinder binder) = insertNameBinder binder
+
+-- | Undo a fresh insertion. Since 0.7.0 this requires a 'FreshBinder'.
+-- Deleting a shadowing entry would lose the outer binding.
+--
+-- >>> withFreshBinder emptyScope $ \x -> Prelude.null (popNameBinder x (addNameBinder x 'x' emptyNameMap))
+-- True
 --
 -- @since 0.3.1
-popNameBinder :: NameBinder n l -> NameMap l a -> NameMap n a
-popNameBinder binder (NameMap m) = NameMap (IntMap.delete (nameId (nameOf binder)) m)
+popNameBinder :: FreshBinder n l -> NameMap l a -> NameMap n a
+popNameBinder fresh (NameMap m) =
+  NameMap (IntMap.delete (nameId (nameOf (binderOf fresh))) m)
 
 -- | Allocate a fresh binder for each element of a list, binding each element to
 -- its binder in the map.
@@ -2419,7 +2435,7 @@ withFreshNameBinderListIn range xs0 scope0 nameMap0 cont =
         go xs
            (extendScope binder scope)
            (snocNameBinderList binders binder)
-           (addNameBinder binder x nameMap)
+           (insertNameBinder binder x nameMap)
            cont'
 
 -- * Raw types and operations

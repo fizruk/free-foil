@@ -125,6 +125,8 @@ module Control.Monad.Foil (
   mapWithName,
   lookupName,
   addNameBinder,
+  insertNameBinder,
+  shadowNameBinder,
   popNameBinder,
   nameMapToSubstitution,
   nameMapToScope,

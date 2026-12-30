@@ -132,10 +132,13 @@ spec = do
 
   describe "NameMap over negative names" $
     it "addNameBinder/lookupName/popNameBinder round-trip" $
-      Foil.withFreshIn (NameRange (-100) (-1)) Foil.emptyScope $ \binder -> do
-        let nameMap = Foil.addNameBinder binder 'x' Foil.emptyNameMap
-        Foil.lookupName (Foil.nameOf binder) nameMap `shouldBe` 'x'
-        null (Foil.popNameBinder binder nameMap) `shouldBe` True
+      Foil.withFreshIn (NameRange (-100) (-1)) Foil.emptyScope $ \binder ->
+        case Foil.classifyBinder Foil.emptyScope binder of
+          Foil.Shadows _ -> expectationFailure "a name cannot shadow in the empty scope"
+          Foil.Fresh fresh -> do
+            let nameMap = Foil.addNameBinder fresh 'x' Foil.emptyNameMap
+            Foil.lookupName (Foil.nameOf binder) nameMap `shouldBe` 'x'
+            null (Foil.popNameBinder fresh nameMap) `shouldBe` True
 
   describe "Data.IntSet over the sign bit (model: Data.Set)" $ do
     prop "toAscList is sorted across the sign boundary" $

@@ -279,13 +279,13 @@ fromLambdaPi freshVars env = \case
     case freshVars of
       [] -> error "not enough fresh variables"
       x:freshVars' ->
-        let env' = Foil.addNameBinder binder x env
+        let env' = Foil.insertNameBinder binder x env
          in Raw.Lam loc (Raw.PatternVar loc x) (Raw.AScopedTerm loc (fromLambdaPi freshVars' env' body))
   Pi binder a b ->
     case freshVars of
       [] -> error "not enough fresh variables"
       x:freshVars' ->
-        let env' = Foil.addNameBinder binder x env
+        let env' = Foil.insertNameBinder binder x env
          in Raw.Pi loc (Raw.PatternVar loc x) (fromLambdaPi freshVars env a) (Raw.AScopedTerm loc (fromLambdaPi freshVars' env' b))
   Pair l r -> Raw.Pair loc (fromLambdaPi freshVars env l) (fromLambdaPi freshVars env r)
   First t -> Raw.First loc (fromLambdaPi freshVars env t)

@@ -100,8 +100,8 @@ spec = do
         let outer = Foil.extendScope f Foil.emptyScope
         in Foil.withFresh outer $ \a ->
           let scope = Foil.extendScope a outer
-              defs = Foil.addNameBinder a (Def Nothing)
-                   $ Foil.addNameBinder f (Def (Just (Var (Foil.nameOf a)))) Foil.emptyNameMap
+              defs = Foil.insertNameBinder a (Def Nothing)
+                   $ Foil.insertNameBinder f (Def (Just (Var (Foil.nameOf a)))) Foil.emptyNameMap
               lam = Lam () (PatternVar () a) (Var (Foil.sink (Foil.nameOf f)))
           in freeVarsOf (nf scope defs (Foil.sink lam)) `shouldBe` [Foil.nameOf a]
 

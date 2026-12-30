@@ -32,7 +32,7 @@ spec = do
 
   describe "popNameBinder" $
     it "undoes addNameBinder" $
-      Foil.withFresh Foil.emptyScope $ \binder ->
+      Foil.withFreshBinder Foil.emptyScope $ \binder ->
         let nameMap = Foil.addNameBinder binder 'x' Foil.emptyNameMap
          in toList (Foil.popNameBinder binder nameMap) `shouldBe` ""
 

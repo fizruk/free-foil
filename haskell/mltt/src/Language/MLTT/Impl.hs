@@ -143,7 +143,7 @@ extendEnv ctx binder full visibility env = Env
   , envDeclared = Map.insert full name (Foil.sink1 (envDeclared env))
   , envExports  = export visibility full name (Foil.sink1 (envExports env))
   , envModules  = getCompose (Foil.sink1 (Compose (envModules env)))
-  , envDisplay  = Foil.addNameBinder binder full (envDisplay env)
+  , envDisplay  = Foil.insertNameBinder binder full (envDisplay env)
   , envManifest = Foil.sink1 (envManifest env)
   , envClosedOver = getCompose (Foil.sink1 (Compose (envClosedOver env)))
   }
