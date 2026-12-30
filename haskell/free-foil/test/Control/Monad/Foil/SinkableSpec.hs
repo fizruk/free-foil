@@ -20,6 +20,7 @@ import           Generics.Kind.TH        (deriveGenericK)
 import           Test.Hspec
 
 import           Control.Monad.Foil
+import qualified Control.Monad.Foil.Regions as R
 import           Control.Monad.Free.Foil (AST (Var))
 
 -- | A miniature term type, enough for a table of terms in the record.
@@ -43,6 +44,17 @@ deriveGenericK ''Env
 
 instance SinkableK Env
 instance Sinkable Env
+
+data Entry n = Entry (R.GlobalName n) (R.LocalName n) (Expr n)
+
+deriveGenericK ''Entry
+
+instance SinkableK Entry
+instance Sinkable Entry
+
+entryIds :: Entry n -> Maybe (Id, Id, Id)
+entryIds (Entry g x (Var y)) = Just (nameId (R.forget g), nameId (R.forget x), nameId y)
+entryIds _                   = Nothing
 
 -- | 'sink', with the target scope pinned by a binder the caller holds.
 sunkVia :: (Sinkable e, DExt n l) => NameBinder n l -> e n -> e l
@@ -73,6 +85,23 @@ spec = do
               nameId (nameOf y') `shouldBe` nameId (nameOf z)
               weakenName w (nameOf y) `shouldBe` nameOf y'
               nameId (weakenName w (sunkVia y (nameOf x))) `shouldBe` nameId (nameOf x)
+
+  describe "regional names" $
+    it "keeps the global, local, and term ids in a derived instance" $ do
+      let result = R.withGlobal (NameRange (-3) (-1)) emptyScope $ \g ->
+            let s = extendScope (binderOf (R.forgetBinder g)) emptyScope
+            in R.withLocal s $ \x ->
+              let a = R.weaken (R.bound g)
+                  b = R.bound x
+                  entry = Entry a b (Var (R.forget b))
+              in withFresh (extendScope (binderOf (R.forgetBinder x)) s) $ \y -> do
+                let copied@(Entry g' _ _) = sinkabilityProof (via y) entry
+                map R.forget (sink1 [a]) `shouldBe` [R.forget g']
+                entryIds copied `shouldBe` Just (-3, 0, 0)
+                entryIds (sunkVia y entry) `shouldBe` Just (-3, 0, 0)
+      case result of
+        Just (Just check) -> check
+        _ -> expectationFailure "expected a global and a local binder"
 
   describe "a record of sinkable fields" $
     it "derives Sinkable and sinks whole, contents untouched" $

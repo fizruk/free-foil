@@ -81,6 +81,7 @@ module Control.Monad.Foil (
   weakenName,
   underBinder,
   SinkableK(..),
+  sinkabilityProofKViaSinkable,
   sinkabilityProofKViaCoSinkable,
   Sinkable(..),
   CoSinkable(..),
