@@ -29,6 +29,20 @@ spec = do
       let closedId = lam emptyScope (\_ x -> Var (nameOf x))
       in occurrences (AppE (Var (nameOf a)) (sink closedId)) `shouldBe` [Left 0, Right 0]
 
+  it "keeps the outer name when a stored identity becomes a constant" $
+    withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+          arg = sink (lam emptyScope (\_ x -> Var (nameOf x)))
+      in withScoped scope (sink ident) $ \fresh _ body -> do
+        let x = binderOf fresh
+            constant = LamE x (Var (sink (nameOf a)))
+        case body of
+          Var v -> v `shouldBe` nameOf x
+          _ -> expectationFailure "expected the bound occurrence"
+        case whnf scope (AppE constant arg) of
+          Var v -> v `shouldBe` nameOf a
+          _ -> expectationFailure "the binder captured the outer reference"
+
   binderSpec
   commonBinderSpec
   commonPatternSpec
