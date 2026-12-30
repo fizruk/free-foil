@@ -78,6 +78,7 @@ mkFreeFoilConversions soasConfig
 
 
 instance Foil.UnifiablePattern (Binders' a)
+instance Foil.MatchPattern (Binders' a)
 
 -- |
 -- >>> "?m[App(Lam(x.x), Lam(y.y))]" :: Term' Raw.BNFC'Position Foil.VoidS

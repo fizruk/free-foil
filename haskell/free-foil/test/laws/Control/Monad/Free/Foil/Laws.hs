@@ -674,7 +674,7 @@ genPairCase sg = do
 
 -- | The library's α-equivalence checks against 'alphaEqNameless'.
 alphaSpec
-  :: (Bitraversable sig, ZipMatchK sig, UnifiablePattern binder, SinkableK binder, BindPayload (Payload binder) (AST binder sig))
+  :: (Bitraversable sig, ZipMatchK sig, UnifiablePattern binder, MatchPattern binder, SinkableK binder, BindPayload (Payload binder) (AST binder sig))
   => SyntaxGen binder sig -> (AlphaLaw -> Verdict) -> Spec
 alphaSpec sg verdict = do
   law (verdict AlphaEquivRefreshed') "alphaEquiv n t (refreshAST n t)" $

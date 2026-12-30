@@ -26,7 +26,6 @@
 module Control.Monad.Foil.Telescope where
 
 import           Control.Monad.Foil.Internal
-import           Control.Monad.Foil.Relative (liftRM)
 import           Data.Coerce                 (coerce)
 
 -- | A labelled telescope: a chain of binders, each carrying a label and a
@@ -157,15 +156,16 @@ foldrTelescope step (TelescopeCons label ty b rest) z =
 instance (Sinkable e, RelMonad Name e) => SinkableK (Telescope label e) where
   sinkabilityProofK = sinkabilityProofKViaCoSinkable
 
--- | Two telescopes unify when their binders line up and their payloads agree.
---
--- Labels are ignored, which is what α-equivalence should do with a label: a
--- parameter's spelling is no more relevant than a bound variable's. Payloads
--- are not, since two telescopes agreeing on binders may well disagree on types.
---
--- 'unifyPatterns' compares the binders only, which is all a caller without a
--- scope can be given. 'unifyPatternsIn' is the real answer, and
--- it is what the library's α-equivalence calls.
+-- | Compare each type before pairing the corresponding binders.
+-- Labels record spellings and do not affect α-equivalence.
+instance AlphaEquiv e => MatchPattern (Telescope label e) where
+  matchUnder c TelescopeEmpty TelescopeEmpty = Just c
+  matchUnder c (TelescopeCons _ a x xs) (TelescopeCons _ b y ys)
+    | alphaEquivUnder c a b = matchUnder (pairBinders c x y) xs ys
+  matchUnder _ _ _ = Nothing
+
+-- | 'unifyPatterns' pairs the binders by position. 'unifyPatternsIn'
+-- additionally compares the types starting in a common outer scope.
 instance (Sinkable e, AlphaEquiv e, RelMonad Name e)
     => UnifiablePattern (Telescope label e) where
   -- The shape of a telescope is its length, so pairing its binders in order is
@@ -189,62 +189,22 @@ telescopePayloads
   :: (Sinkable e, Distinct l) => Telescope label e n l -> [e l]
 telescopePayloads = map paramType . telescopeParams
 
--- | Do the payloads of two telescopes agree, under the way their binders were
--- unified?
---
--- The verdict speaks about binders only, so the renaming it prescribes has to
--- be applied before the payloads are compared, much as
--- 'Control.Monad.Free.Foil.alphaEquivScoped' takes it into account for the
--- body of a scoped term.
--- Comparing them as they stand would report @(A : 𝕌) (x : A)@ and
--- @(B : 𝕌) (y : B)@ as different, since the second payloads name different
--- binders until the first ones have been identified.
+-- | Do the types agree when the binders are paired by position?
+-- Compare the two types at each prefix, since a later binder can hide
+-- a name used in either type. A failed unification always gives 'False'.
 --
 -- @since 0.4.0
 payloadsAgree
-  :: forall label e n l r.
-     (Sinkable e, AlphaEquiv e, RelMonad Name e, Distinct n)
+  :: AlphaEquiv e
   => Scope n
   -> Telescope label e n l
   -> Telescope label e n r
   -> UnifyNameBinders (Telescope label e) n l r
   -> Bool
-payloadsAgree scope tele1 tele2 verdict =
-  case (assertDistinct tele1, assertDistinct tele2) of
-    (Distinct, Distinct) ->
-      let payloads1 = telescopePayloads tele1
-          payloads2 = telescopePayloads tele2
-       in case verdict of
-            NotUnifiable -> False
-            -- The binders are the same, so the payloads already compare.
-            SameNameBinders{} ->
-              agree (extendScopePattern tele1 scope) payloads1 payloads2
-            -- The left telescope's binders become the right's, so its payloads
-            -- have to follow them before they can be compared.
-            RenameLeftNameBinder _ renameL ->
-              let scope' = extendScopePattern tele2 scope
-               in agree scope' (map (rename scope' renameL) payloads1) payloads2
-            RenameRightNameBinder _ renameR ->
-              let scope' = extendScopePattern tele1 scope
-               in agree scope' payloads1 (map (rename scope' renameR) payloads2)
-            -- Neither side's binders survive, so both blocks move to the
-            -- unified ones.
-            RenameBothBinders binders renameL renameR ->
-              case assertDistinct binders of
-                Distinct ->
-                  let scope' = extendScopePattern binders scope
-                   in agree scope' (map (rename scope' renameL) payloads1)
-                                   (map (rename scope' renameR) payloads2)
-  where
-    -- Lengths cannot disagree here: a verdict other than 'NotUnifiable'
-    -- says the two telescopes bind the same number of names.
-    agree :: forall m. Distinct m => Scope m -> [e m] -> [e m] -> Bool
-    agree scope' xs ys = and (zipWith (alphaEquivIn scope') xs ys)
-
-    rename
-      :: forall i m. Distinct m
-      => Scope m -> (NameBinder n i -> NameBinder n m) -> e i -> e m
-    rename scope' f = liftRM scope' (fromNameBinderRenaming f)
+payloadsAgree _ _ _ NotUnifiable = False
+payloadsAgree _ xs ys _ = case matchUnder identity xs ys of
+  Nothing -> False
+  Just _  -> True
 
 -- | One step of a telescope, with everything about it moved into the innermost
 -- scope.

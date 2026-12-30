@@ -48,7 +48,7 @@ import           System.Exit                     (exitFailure)
 -- $setup
 -- >>> :set -XOverloadedStrings
 -- >>> :set -XDataKinds
--- >>> import Control.Monad.Foil
+-- >>> import Control.Monad.Foil hiding (identity)
 
 -- * Scope-safe AST
 

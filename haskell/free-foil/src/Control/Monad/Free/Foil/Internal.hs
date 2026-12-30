@@ -33,7 +33,8 @@ import Data.ZipMatchK
 import qualified Generics.Kind as Kind
 import Generics.Kind (GenericK(..), Field, Exists, Var0, Var1, (:$:), Atom((:@:), Kon), (:+:), (:*:))
 import           Data.IntMap.Strict          (IntMap)
-import qualified Data.IntMap.Strict          as IntMap
+import           Data.List                   (foldl')
+import           Data.Maybe                  (isJust)
 import           Data.Map                    (Map)
 import qualified Data.Map                    as Map
 import           GHC.Generics                (Generic)
@@ -378,11 +379,9 @@ refreshScopedAST scope (ScopedAST binder body) =
 -- | \(\alpha\)-equivalence check for two terms in one scope
 -- via normalization of bound identifiers (via 'refreshAST').
 --
--- Compared to 'alphaEquiv', this function renames every binder on both sides
--- unconditionally, so it does strictly more work. It remains as an
--- independent implementation of the same test. Like 'alphaEquiv', it compares
--- patterns with 'Control.Monad.Foil.unifyPatternsIn', so the payloads of a
--- pattern are compared as well.
+-- This independent check refreshes both terms and compares patterns
+-- with 'Control.Monad.Foil.unifyPatternsIn' in the resulting common
+-- scope. Its treatment of fields should agree with 'Foil.matchUnder'.
 --
 -- @since 0.0.3
 {-# INLINABLE alphaEquivRefreshed #-}
@@ -395,47 +394,35 @@ alphaEquivRefreshed
 alphaEquivRefreshed scope t1 t2 =
   unsafeEqASTIn scope (refreshAST scope t1) (refreshAST scope t2)
 
--- | A term is a scope-indexed value that can be compared up to α, which is what
--- a pattern carrying terms as payloads needs of them.
-instance (ZipMatchK sig, Foil.UnifiablePattern binder)
+instance (ZipMatchK sig, Foil.MatchPattern binder)
     => Foil.AlphaEquiv (AST binder sig) where
-  alphaEquivIn = alphaEquiv
+  alphaEquivUnder = aeTerm alphaEquivLoops
+  {-# INLINE alphaEquivUnder #-}
 
--- | \(\alpha\)-equivalence check for two terms in one scope
--- via unification of bound variables (via 'unifyNameBinders').
---
--- When two matching binders coincide, comparison continues with no work at
--- all. When they differ, the prescribed renaming is /threaded down the
--- recursion/ (see 'alphaEquivEnv') and consulted at variables only, so
--- nothing is ever copied. Applying the renaming eagerly instead would
--- materialise a renamed copy of the remaining body at every mismatched
--- binder, which is quadratic on a chain of them.
+instance (ZipMatchK sig, Foil.MatchPattern binder)
+    => Foil.AlphaEquiv (ScopedAST binder sig) where
+  alphaEquivUnder = aeScoped alphaEquivLoops
+  {-# INLINE alphaEquivUnder #-}
+
+-- | Compare two terms in a common scope. Under a binder, compare both
+-- the fields of nested patterns and the body under the correspondence
+-- established by the enclosing binders. Neither term is renamed.
 --
 -- @since 0.0.3
 {-# INLINE alphaEquiv #-}
 alphaEquiv
-  :: (ZipMatchK sig, Foil.Distinct n, Foil.UnifiablePattern binder)
-  => Foil.Scope n
-  -> AST binder sig n
-  -> AST binder sig n
-  -> Bool
-alphaEquiv = aeAlphaEquiv alphaEquivLoops
+  :: (ZipMatchK sig, Foil.MatchPattern binder)
+  => Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
+alphaEquiv _ = Foil.alphaEquivUnder Foil.identity
 
--- | Same as 'alphaEquiv' but for scoped terms.
---
--- While the binders of the two sides coincide, this runs with no renaming
--- state at all. The first pair that differs switches to 'alphaEquivEnv',
--- which threads the renamings down and switches back when they empty out.
+-- | 'alphaEquiv' for scoped terms.
 --
 -- @since 0.0.3
 {-# INLINE alphaEquivScoped #-}
 alphaEquivScoped
-  :: forall sig binder n. (ZipMatchK sig, Foil.Distinct n, Foil.UnifiablePattern binder)
-  => Foil.Scope n
-  -> ScopedAST binder sig n
-  -> ScopedAST binder sig n
-  -> Bool
-alphaEquivScoped = aeAlphaEquivScoped alphaEquivLoops
+  :: (ZipMatchK sig, Foil.MatchPattern binder)
+  => Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
+alphaEquivScoped _ = Foil.alphaEquivUnder Foil.identity
 
 -- | The raw name a verdict's renaming assigns to a pattern's name.
 --
@@ -443,65 +430,44 @@ alphaEquivScoped = aeAlphaEquivScoped alphaEquivLoops
 renamedId :: (Foil.NameBinder n a -> Foil.NameBinder n b) -> Foil.Name a -> Int
 renamedId rename = Foil.nameId . Foil.nameOf . rename . Foil.UnsafeNameBinder
 
--- | Bind the paired names of a binder pair. A pair whose names coincide
--- shadows both sides identically and is deleted from the environments. A pair
--- whose names differ binds both to one fresh level. Continues with
--- 'alphaEquivEnv' on the bodies.
+-- | Extend the two level maps with pairs of raw ids, in binding order.
+-- Prefer 'Foil.pairBinders' when the binders are available.
 --
 -- @since 0.4.0
 {-# INLINE bindPairs #-}
 bindPairs
-  :: forall sig binder m l1 l2. (ZipMatchK sig, Foil.Distinct m, Foil.UnifiablePattern binder)
+  :: forall sig binder m l1 l2. (ZipMatchK sig, Foil.MatchPattern binder)
   => Int -> IntMap Int -> IntMap Int -> [(Int, Int)]
   -> Foil.Scope m
   -> AST binder sig l1 -> AST binder sig l2 -> Bool
-bindPairs = aeBindPairs alphaEquivLoops
+bindPairs k ls rs pairs _ = Foil.alphaEquivUnder (foldl' step (Foil.Paired k ls rs) pairs)
+  where
+    step c (x, y) = Foil.pairIds c x y
 
--- | The renaming-threading worker behind 'alphaEquiv': compare two terms
--- under partial renamings of their names into shared /levels/.
---
--- Each environment maps a raw name to the level of the binder pair that bound
--- it on the comparison path, and a name outside its environment stands for
--- itself. A variable occurrence then compares as a level against a level, or
--- as a raw name against a raw name, and the two can never be conflated. This
--- is what makes threading sound where applying a raw renaming at the variables
--- would not be, since a renamed name could collide with one that passes
--- through unchanged and happens to share the target spelling. Levels are also
--- why no capture check is needed: a level is never a name, so there is nothing
--- for a binder to capture.
---
--- A binder pair whose names coincide /deletes/ those names from both
--- environments, the pair shadowing both sides identically. When the
--- environments empty out the comparison drops back to the stateless
--- 'alphaEquiv', so only the region of the terms below a mismatched binder,
--- and above the point where the mismatch is shadowed away, pays for the
--- threading at all.
---
--- The indices of the two terms are deliberately independent, in the style
--- of 'unsafeEqAST': the terms are never renamed into a common scope, so
--- no common index exists to give them.
+-- | Compare terms under two maps from ids to shared binding levels.
+-- The next level must be fresh. Names absent from both maps compare by id.
+-- The scope argument is retained for compatibility. For new callers use
+-- 'Foil.alphaEquivUnder' with 'Foil.identity' and 'Foil.pairBinders'.
 --
 -- @since 0.4.0
 {-# INLINE alphaEquivEnv #-}
 alphaEquivEnv
-  :: forall sig binder n n1 n2. (ZipMatchK sig, Foil.Distinct n, Foil.UnifiablePattern binder)
+  :: forall sig binder n n1 n2. (ZipMatchK sig, Foil.MatchPattern binder)
   => Int          -- ^ Next fresh level.
   -> IntMap Int   -- ^ Left renaming: raw name to the level that bound it.
   -> IntMap Int   -- ^ Right renaming.
-  -> Foil.Scope n -- ^ Scope along the unified path (consulted by 'Control.Monad.Foil.unifyPatternsIn').
+  -> Foil.Scope n
   -> AST binder sig n1
   -> AST binder sig n2
   -> Bool
-alphaEquivEnv = aeAlphaEquivEnv alphaEquivLoops
+alphaEquivEnv k ls rs _ = Foil.alphaEquivUnder (Foil.Paired k ls rs)
 
--- | The scoped half of 'alphaEquivEnv': get the verdict from
--- 'Control.Monad.Foil.unifyPatternsIn', extend the environments as it prescribes, and
--- recurse into the bodies as they stand.
+-- | 'alphaEquivEnv' for scoped terms.
 --
 -- @since 0.4.0
 {-# INLINE alphaEquivScopedEnv #-}
 alphaEquivScopedEnv
-  :: forall sig binder n n1 n2. (ZipMatchK sig, Foil.Distinct n, Foil.UnifiablePattern binder)
+  :: forall sig binder n n1 n2. (ZipMatchK sig, Foil.MatchPattern binder)
   => Int
   -> IntMap Int
   -> IntMap Int
@@ -509,207 +475,51 @@ alphaEquivScopedEnv
   -> ScopedAST binder sig n1
   -> ScopedAST binder sig n2
   -> Bool
-alphaEquivScopedEnv = aeAlphaEquivScopedEnv alphaEquivLoops
+alphaEquivScopedEnv k ls rs _ = Foil.alphaEquivUnder (Foil.Paired k ls rs)
 
--- | The mutually recursive loops behind α-equivalence, one field per
--- function above.
+-- | Keep the two workers together so GHC can specialise their mutual
+-- recursion at a known signature, as in Nikolai Kudasov's original
+-- implementation. While binder ids coincide, the two indices stay
+-- independent but comparison needs no renaming maps.
 --
 -- @since 0.6.1
-data AlphaEquivLoops binder sig = AlphaEquivLoops
-  { aeAlphaEquiv :: forall n. Foil.Distinct n => Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
-  , aeAlphaEquivScoped :: forall n. Foil.Distinct n => Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
-  , aeBindPairs :: forall m l1 l2. Foil.Distinct m => Int -> IntMap Int -> IntMap Int -> [(Int, Int)] -> Foil.Scope m -> AST binder sig l1 -> AST binder sig l2 -> Bool
-  , aeAlphaEquivEnv :: forall n n1 n2. Foil.Distinct n => Int -> IntMap Int -> IntMap Int -> Foil.Scope n -> AST binder sig n1 -> AST binder sig n2 -> Bool
-  , aeAlphaEquivScopedEnv :: forall n n1 n2. Foil.Distinct n => Int -> IntMap Int -> IntMap Int -> Foil.Scope n -> ScopedAST binder sig n1 -> ScopedAST binder sig n2 -> Bool
+data AlphaEquivLoops p sig = AlphaEquivLoops
+  { aeTerm :: forall n m. Foil.Correspondence n m -> AST p sig n -> AST p sig m -> Bool
+  , aeScoped :: forall n m. Foil.Correspondence n m -> ScopedAST p sig n -> ScopedAST p sig m -> Bool
   }
 
--- | The loops behind α-equivalence. They are local and take the instances
--- from this function, so once it is inlined at a known signature, they use
--- that signature's instances directly. A recursive function with class
--- constraints would instead be split by GHC into a wrapper and a worker
--- (some of its dictionaries, such as t'Control.Monad.Foil.Distinct', are never used at
--- runtime), and a client's @SPECIALIZE@ pragma would reach only the wrapper.
+-- | The workers for terms and scoped terms.
 --
 -- @since 0.6.1
 {-# INLINE alphaEquivLoops #-}
-alphaEquivLoops
-  :: forall sig binder. (ZipMatchK sig, Foil.UnifiablePattern binder)
-  => AlphaEquivLoops binder sig
-alphaEquivLoops = AlphaEquivLoops goAlpha goScoped goPairs goEnv goScopedEnv
+alphaEquivLoops :: forall p sig. (Foil.MatchPattern p, ZipMatchK sig) => AlphaEquivLoops p sig
+alphaEquivLoops = AlphaEquivLoops go under
   where
-    goAlpha
-      :: Foil.Distinct n
-      => Foil.Scope n
-      -> AST binder sig n
-      -> AST binder sig n
-      -> Bool
-    goAlpha _scope (Var x) (Var y) = x == y
-    goAlpha scope (Node l) (Node r) =
-      case zipMatchWith2 (unit . goScoped scope) (unit . goAlpha scope) l r of
-        Nothing -> False
-        Just _  -> True
-      where
-        unit f x = if f x then Just () else Nothing
-    goAlpha _ _ _ = False
+    sameScoped :: ScopedAST p sig n -> ScopedAST p sig m -> Bool
+    sameScoped (ScopedAST p a) (ScopedAST q b) = case Foil.matchUnder Foil.SameIds p q of
+      Nothing -> False
+      Just Foil.SameIds -> same a b
+      Just other -> go other a b
 
-    goScoped
-      :: forall n. Foil.Distinct n
-      => Foil.Scope n
-      -> ScopedAST binder sig n
-      -> ScopedAST binder sig n
-      -> Bool
-    goScoped scope
-      (ScopedAST binder1 body1)
-      (ScopedAST binder2 body2) =
-        case Foil.unifyPatternsIn scope binder1 binder2 of
-          -- the binders coincide: compare the bodies as they stand
-          Foil.SameNameBinders{} ->  -- after seeing this we know that body scopes are the same
-            case Foil.assertDistinct binder1 of
-              Foil.Distinct ->
-                let scope1 = Foil.extendScopePattern binder1 scope
-                in goAlpha scope1 body1 body2
-          -- the left binder is renamed towards the right one
-          Foil.RenameLeftNameBinder _ rename1to2 ->
-            case Foil.assertDistinct binder2 of
-              Foil.Distinct ->
-                let scope2 = Foil.extendScopePattern binder2 scope
-                    pairs = [ (Foil.nameId x, renamedId rename1to2 x)
-                            | x <- Foil.namesOfPattern binder1 ]
-                in enterEnv pairs scope2 body1 body2
-          -- the right binder is renamed towards the left one
-          Foil.RenameRightNameBinder _ rename2to1 ->
-            case Foil.assertDistinct binder1 of
-              Foil.Distinct ->
-                let scope1 = Foil.extendScopePattern binder1 scope
-                    pairs = [ (renamedId rename2to1 y, Foil.nameId y)
-                            | y <- Foil.namesOfPattern binder2 ]
-                in enterEnv pairs scope1 body1 body2
-          -- both are renamed towards a unified pattern: pair the two sides'
-          -- names through the unified name each maps to
-          Foil.RenameBothBinders binder' rename1 rename2 ->
-            case Foil.assertDistinct binder' of
-              Foil.Distinct ->
-                let scope' = Foil.extendScopePattern binder' scope
-                    leftU = IntMap.fromList
-                      [ (renamedId rename1 x, Foil.nameId x)
-                      | x <- Foil.namesOfPattern binder1 ]
-                    rightU = IntMap.fromList
-                      [ (renamedId rename2 y, Foil.nameId y)
-                      | y <- Foil.namesOfPattern binder2 ]
-                    pairs = IntMap.elems (IntMap.intersectionWith (,) leftU rightU)
-                in enterEnv pairs scope' body1 body2
-          -- if we cannot unify patterns then scopes are not alpha-equivalent
-          Foil.NotUnifiable -> False
-      where
-        enterEnv
-          :: forall m l1 l2. Foil.Distinct m
-          => [(Int, Int)] -> Foil.Scope m
-          -> AST binder sig l1 -> AST binder sig l2 -> Bool
-        enterEnv pairs scope' = goPairs 0 IntMap.empty IntMap.empty pairs scope'
+    same :: AST p sig n -> AST p sig m -> Bool
+    same (Var x) (Var y) = Foil.nameId x == Foil.nameId y
+    same (Node x) (Node y) =
+      isJust (zipMatchWith2 (unit . sameScoped) (unit . same) x y)
+      where unit f a = if f a then Just () else Nothing
+    same _ _ = False
 
-    goPairs
-      :: forall m l1 l2. Foil.Distinct m
-      => Int -> IntMap Int -> IntMap Int -> [(Int, Int)]
-      -> Foil.Scope m
-      -> AST binder sig l1 -> AST binder sig l2 -> Bool
-    goPairs lvl envL envR pairs scope body1 body2 = case pairs of
-      [] -> goEnv lvl envL envR scope body1 body2
-      ((x, y) : rest)
-        | x == y    -> goPairs lvl (IntMap.delete x envL) (IntMap.delete y envR) rest scope body1 body2
-        | otherwise -> goPairs (lvl + 1) (IntMap.insert x lvl envL) (IntMap.insert y lvl envR) rest scope body1 body2
+    under :: Foil.Correspondence n m -> ScopedAST p sig n -> ScopedAST p sig m -> Bool
+    under c (ScopedAST p a) (ScopedAST q b) = case Foil.matchUnder c p q of
+      Nothing -> False
+      Just inner -> go inner a b
 
-    goEnv
-      :: forall n n1 n2. Foil.Distinct n
-      => Int          -- ^ Next fresh level.
-      -> IntMap Int   -- ^ Left renaming: raw name to the level that bound it.
-      -> IntMap Int   -- ^ Right renaming.
-      -> Foil.Scope n -- ^ Scope along the unified path (consulted by 'Control.Monad.Foil.unifyPatternsIn').
-      -> AST binder sig n1
-      -> AST binder sig n2
-      -> Bool
-    goEnv lvl envL envR scope t1 t2
-      | IntMap.null envL && IntMap.null envR =
-          -- The renamings have emptied out (or never held anything): the
-          -- terms coincide raw-for-raw from here on, so compare them where
-          -- they stand. The coercion brings both indices to the scope's,
-          -- which is the unified path the comparison speaks of.
-          goAlpha scope (unsafeCoerce t1 :: AST binder sig n) (unsafeCoerce t2 :: AST binder sig n)
-      | otherwise = case (t1, t2) of
-          (Var x, Var y) ->
-            case (IntMap.lookup (Foil.nameId x) envL, IntMap.lookup (Foil.nameId y) envR) of
-              (Just k1, Just k2) -> k1 == k2
-              (Nothing, Nothing) -> Foil.nameId x == Foil.nameId y
-              _                  -> False
-          (Node l, Node r) ->
-            case zipMatchWith2
-                   (unit . goScopedEnv lvl envL envR scope)
-                   (unit . goEnv lvl envL envR scope) l r of
-              Nothing -> False
-              Just _  -> True
-          _ -> False
-      where
-        unit f x = if f x then Just () else Nothing
-
-    goScopedEnv
-      :: forall n n1 n2. Foil.Distinct n
-      => Int
-      -> IntMap Int
-      -> IntMap Int
-      -> Foil.Scope n
-      -> ScopedAST binder sig n1
-      -> ScopedAST binder sig n2
-      -> Bool
-    goScopedEnv lvl envL envR scope scoped1 scoped2 =
-      -- The scoped terms are compared where they stand; the coercion only
-      -- brings their indices to the scope's, which is the unified path the
-      -- environments and the verdicts speak of.
-      case (unsafeCoerce scoped1 :: ScopedAST binder sig n, unsafeCoerce scoped2 :: ScopedAST binder sig n) of
-        (ScopedAST binder1 body1, ScopedAST binder2 body2) ->
-          case Foil.unifyPatternsIn scope binder1 binder2 of
-            -- the binders coincide: the pair shadows both sides identically
-            Foil.SameNameBinders{} ->
-              case Foil.assertDistinct binder1 of
-                Foil.Distinct ->
-                  let scope' = Foil.extendScopePattern binder1 scope
-                      names = map Foil.nameId (Foil.namesOfPattern binder1)
-                      envL' = deleteAll names envL
-                      envR' = deleteAll names envR
-                   in goEnv lvl envL' envR' scope' body1 body2
-            -- the left binder is renamed towards the right one
-            Foil.RenameLeftNameBinder _ rename1to2 ->
-              case Foil.assertDistinct binder2 of
-                Foil.Distinct ->
-                  let scope' = Foil.extendScopePattern binder2 scope
-                      pairs = [ (Foil.nameId x, renamedId rename1to2 x)
-                              | x <- Foil.namesOfPattern binder1 ]
-                   in goPairs lvl envL envR pairs scope' body1 body2
-            -- the right binder is renamed towards the left one
-            Foil.RenameRightNameBinder _ rename2to1 ->
-              case Foil.assertDistinct binder1 of
-                Foil.Distinct ->
-                  let scope' = Foil.extendScopePattern binder1 scope
-                      pairs = [ (renamedId rename2to1 y, Foil.nameId y)
-                              | y <- Foil.namesOfPattern binder2 ]
-                   in goPairs lvl envL envR pairs scope' body1 body2
-            -- both are renamed towards a unified pattern: pair the two sides'
-            -- names through the unified name each maps to
-            Foil.RenameBothBinders binder' rename1 rename2 ->
-              case Foil.assertDistinct binder' of
-                Foil.Distinct ->
-                  let scope' = Foil.extendScopePattern binder' scope
-                      leftU = IntMap.fromList
-                        [ (renamedId rename1 x, Foil.nameId x)
-                        | x <- Foil.namesOfPattern binder1 ]
-                      rightU = IntMap.fromList
-                        [ (renamedId rename2 y, Foil.nameId y)
-                        | y <- Foil.namesOfPattern binder2 ]
-                      pairs = IntMap.elems (IntMap.intersectionWith (,) leftU rightU)
-                   in goPairs lvl envL envR pairs scope' body1 body2
-            Foil.NotUnifiable -> False
-      where
-        deleteAll names env = case names of
-          []       -> env
-          (i : is) -> deleteAll is (IntMap.delete i env)
+    go :: Foil.Correspondence n m -> AST p sig n -> AST p sig m -> Bool
+    go Foil.SameIds a b = same a b
+    go c (Var x) (Var y) = Foil.correspond c x y
+    go c (Node x) (Node y) =
+      isJust (zipMatchWith2 (unit . under c) (unit . go c) x y)
+      where unit f a = if f a then Just () else Nothing
+    go _ _ _ = False
 
 -- ** Unsafe equality checks
 

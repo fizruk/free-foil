@@ -1309,9 +1309,9 @@ class CoSinkable pattern => UnifiablePattern pattern where
   -- literals). A pattern that carries meaningful data in them needs a
   -- hand-written instance, which can compare them with 'UnifiableInPattern'.
   --
-  -- A /scope-indexed/ field, such as the type in a telescope step, cannot be
-  -- compared here, since comparing it up to α needs the ambient scope. Compare
-  -- it in 'unifyPatternsIn', and keep this method for the rest of the pattern.
+  -- For a scope-indexed field, such as a type in a telescope, implement
+  -- 'unifyPatternsIn' for unification and 'matchUnder' for comparison
+  -- under enclosing binders.
   default unifyPatterns
     :: (GenericK pattern, GUnifiablePattern (RepK pattern), Distinct n)
     => pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
@@ -1319,15 +1319,13 @@ class CoSinkable pattern => UnifiablePattern pattern where
 
   -- | Unify two patterns with the ambient scope at hand.
   --
-  -- Everything in the library that compares patterns and holds a scope goes
-  -- through this method, α-equivalence included, so this is the one to
-  -- implement when the comparison needs a scope. Comparing the payloads of a
-  -- pattern that carries them does: 'alphaEquivIn' asks for a 'Scope'.
+  -- Use this method for unification in a single scope. For α-equivalence
+  -- under enclosing binders use 'matchUnder', which also receives the
+  -- correspondence of the two outer scopes.
   --
   -- Note that the verdict speaks about binders, so an instance comparing
   -- payloads has to take the renaming the verdict prescribes into account when
-  -- it compares them, as 'Control.Monad.Free.Foil.alphaEquivScoped' does for
-  -- the body of a scoped term. Two telescopes @(A : 𝕌) (x : A)@
+  -- it compares them. Two telescopes @(A : 𝕌) (x : A)@
   -- and @(B : 𝕌) (y : B)@ are α-equivalent, and their second payloads are only
   -- equal once the first binders have been identified.
   --
@@ -1359,23 +1357,124 @@ instance UnifiablePattern NameBinderList where
       rename (UnsafeNameBinder (UnsafeName i)) =
         UnsafeNameBinder (UnsafeName (IntMap.findWithDefault i i leftOf))
 
--- | Comparison of scope-indexed values up to α, in a known scope.
+-- ** Comparing terms under binders
+
+-- | A partial bijection between visible names. A binder can hide one
+-- member of an earlier pair, leaving its partner unmatched. Coincident
+-- identifiers alone do not imply that the two scope indices are equal.
 --
--- 'unifyPatterns' is given only 'Distinct', which is enough to line up binders
--- and not enough to compare anything living in a scope. A pattern that carries
--- a payload needs this to compare its payloads against another's, which is what
--- 'unifyPatternsIn' is for.
+-- @since 0.7.0
+data Correspondence (n :: S) (m :: S)
+  = SameIds
+  | Paired !Int !(IntMap Int) !(IntMap Int)
+type role Correspondence nominal nominal
+
+-- | Start a comparison in a common scope.
+--
+-- @since 0.7.0
+identity :: Correspondence n n
+identity = SameIds
+
+-- | Pair two binders for comparison of the remaining fields and body.
+-- After pairing @(x₀, y₁)@ and then @(u₀, v₂)@, only @u₀@ and @v₂@
+-- correspond. The second binder on the left hides @x₀@.
+--
+-- @since 0.7.0
+pairBinders :: Correspondence n m -> NameBinder n i -> NameBinder m j
+            -> Correspondence i j
+pairBinders c a b = pairIds c (nameId (nameOf a)) (nameId (nameOf b))
+{-# INLINE pairBinders #-}
+
+-- | Following Nikolai Kudasov's alphaEquivLoops, assign a common level
+-- to distinct ids. For equal ids deletion restores comparison by id.
+--
+-- @since 0.7.0
+pairIds :: Correspondence n m -> Int -> Int -> Correspondence i j
+pairIds SameIds x y
+  | x == y = SameIds
+  | otherwise = Paired 1 (IntMap.singleton x 0) (IntMap.singleton y 0)
+pairIds (Paired k ls rs) x y
+  | x == y =
+      let l = IntMap.delete x ls
+          r = IntMap.delete y rs
+       in if IntMap.null l && IntMap.null r then SameIds else Paired k l r
+  | otherwise = Paired (k+1) (IntMap.insert x k ls) (IntMap.insert y k rs)
+{-# INLINE pairIds #-}
+
+-- | Do the occurrences refer to corresponding binders or to the same
+-- free name? A bound level never matches a free identifier.
+--
+-- @since 0.7.0
+correspond :: Correspondence n m -> Name n -> Name m -> Bool
+correspond SameIds x y = nameId x == nameId y
+correspond (Paired _ ls rs) x y =
+  case (IntMap.lookup (nameId x) ls, IntMap.lookup (nameId y) rs) of
+    (Nothing, Nothing) -> nameId x == nameId y
+    (Just a, Just b)   -> a == b
+    _                  -> False
+{-# INLINE correspond #-}
+
+-- | Compare fields in the scopes in which they occur.
 --
 -- @since 0.4.0
 class AlphaEquiv (e :: S -> Type) where
-  -- | Are two values of one scope α-equivalent?
+  -- | Compare two values in possibly different scopes.
+  --
+  -- @since 0.7.0
+  alphaEquivUnder :: Correspondence n m -> e n -> e m -> Bool
+
+  -- | Compare two values in a common scope.
   --
   -- @since 0.4.0
   alphaEquivIn :: Distinct n => Scope n -> e n -> e n -> Bool
+  alphaEquivIn _ = alphaEquivUnder identity
 
--- | A name is α-equivalent only to itself.
 instance AlphaEquiv Name where
-  alphaEquivIn _scope = (==)
+  alphaEquivUnder = correspond
+
+-- | Compare the constructors and relevant fields of two patterns.
+-- Compare each field under the correspondence reached before it, then
+-- pair the binders in declaration order. Return the correspondence for
+-- the two bodies. For a typed binder, for example,
+--
+-- > matchUnder c (Typed a x) (Typed b y)
+-- >   | alphaEquivUnder c a b = Just (pairBinders c x y)
+-- >   | otherwise = Nothing
+--
+-- The generic default for patterns without payloads checks the same
+-- constructor shape as 'gunifyPatterns' and ignores non-binding data.
+-- Supply a method if any such data matters for comparison.
+--
+-- @since 0.7.0
+class MatchPattern (p :: S -> S -> Type) where
+  -- | Extend the correspondence if the patterns agree.
+  --
+  -- @since 0.7.0
+  matchUnder :: Correspondence n m -> p n i -> p m j -> Maybe (Correspondence i j)
+  default matchUnder
+    :: forall n m i j. (CoSinkable p, Payload p ~ NoPayload, GenericK p, GUnifiablePattern (RepK p))
+    => Correspondence n m -> p n i -> p m j -> Maybe (Correspondence i j)
+  matchUnder c a b
+    | gsamePatternShape (fromK @_ @p @(n :&&: i :&&: LoT0) a)
+                        (fromK @_ @p @(m :&&: j :&&: LoT0) b)
+        = matchUnder c (nameBinderListOf a) (nameBinderListOf b)
+    | otherwise = Nothing
+
+instance MatchPattern NameBinder where
+  matchUnder c a b = Just (pairBinders c a b)
+  {-# INLINE matchUnder #-}
+
+instance MatchPattern NameBinderList where
+  matchUnder c NameBinderListEmpty NameBinderListEmpty = Just c
+  matchUnder c (NameBinderListCons a as) (NameBinderListCons b bs) =
+    matchUnder (pairBinders c a b) as bs
+  matchUnder _ _ _ = Nothing
+
+instance MatchPattern U2 where
+  matchUnder c U2 U2 = Just c
+
+instance MatchPattern V2 where
+  matchUnder _ v = absurd2 v
 
 -- | Unification of values in patterns.
 -- By default, 'Eq' instance is used, but it may be useful to ignore

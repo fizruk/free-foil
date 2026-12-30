@@ -21,6 +21,7 @@
 module Control.Monad.Free.Foil.AlphaEquivSpec (spec) where
 
 import           Data.Bifunctor.TH
+import qualified Data.IntMap.Strict          as IntMap
 import           Data.Maybe                  (fromMaybe)
 import           Test.Hspec
 import           Test.Hspec.QuickCheck       (prop)
@@ -29,6 +30,7 @@ import           Test.QuickCheck
 import qualified Control.Monad.Foil          as Foil
 import           Control.Monad.Foil.Internal (Name (..), NameBinder (..),
                                               unsafeAssertFresh)
+import           Control.Monad.Foil.Telescope (Telescope (..))
 import           Control.Monad.Free.Foil
 import           Data.ZipMatchK.TH           (deriveZipMatchK)
 import           Generics.Kind.TH            (deriveGenericK)
@@ -46,8 +48,8 @@ deriveZipMatchK ''LamSig
 type Term = AST Foil.NameBinder LamSig
 
 -- | A binder annotated with a name of the outer scope, as a binder may be
--- annotated with its type. Only 'Foil.unifyPatternsIn' compares the
--- annotations, as it does the payloads of a telescope.
+-- annotated with its type. Compare the annotations before pairing the
+-- binders, as for the fields of a telescope.
 data AnnBinder (n :: Foil.S) (l :: Foil.S) where
   AnnBinder :: Foil.Name n -> Foil.NameBinder n l -> AnnBinder n l
 
@@ -69,6 +71,11 @@ instance Foil.UnifiablePattern AnnBinder where
   unifyPatternsIn _scope l@(AnnBinder x _) r@(AnnBinder y _)
     | x == y    = Foil.unifyPatterns l r
     | otherwise = Foil.NotUnifiable
+
+instance Foil.MatchPattern AnnBinder where
+  matchUnder c (AnnBinder x b) (AnnBinder y d)
+    | Foil.correspond c x y = Just (Foil.pairBinders c b d)
+    | otherwise = Nothing
 
 type AnnTerm = AST AnnBinder LamSig
 
@@ -126,6 +133,27 @@ shiftedChain n = Foil.withFresh Foil.emptyScope $ \dummy ->
    in fromMaybe (error "the chain uses the dummy binder")
         (unsinkAST Foil.emptyScope t)
 
+-- The type of the innermost binder refers to one of the two outer
+-- binders. Exchanging their ids must preserve the binding position.
+type Nested = AST (Telescope () Term) LamSig
+
+data Owner = First | Second deriving (Eq, Show)
+
+nested :: Int -> Int -> Owner -> Nested Foil.VoidS
+nested i j owner =
+  Foil.withFreshIn (Foil.NameRange i i) Foil.emptyScope $ \a ->
+    let scope = Foil.extendScope a Foil.emptyScope
+     in Foil.withFreshIn (Foil.NameRange j j) scope $ \b ->
+          Foil.withFreshIn (Foil.NameRange 4 4) (Foil.extendScope b scope) $ \x ->
+            let ty = case owner of
+                  First  -> Foil.sink (Foil.nameOf a)
+                  Second -> Foil.nameOf b
+                closed = plainChain 1
+             in bind closed a (bind (Foil.sink closed) b (bind (Var ty) x (Var (Foil.nameOf x))))
+  where
+    bind :: Term n -> Foil.NameBinder n l -> Nested l -> Nested n
+    bind ty b body = Node (Lam (ScopedAST (TelescopeCons () ty b TelescopeEmpty) body))
+
 -- * Random terms, via a scope-free skeleton
 
 -- | A closed λ-term skeleton: de Bruijn indices, so one skeleton renders
@@ -176,6 +204,46 @@ renderShifted k s = go k Foil.emptyScope
 
 spec :: Spec
 spec = do
+  describe "the type of a nested binder" $ do
+    let terms = [(nested i j owner, owner) | i <- [0..2], j <- [0..2], i /= j, owner <- [First, Second]]
+    it "follows the same binder when the two outer ids are exchanged" $
+      alphaEquiv Foil.emptyScope (nested 0 1 First) (nested 1 0 First) `shouldBe` True
+    it "distinguishes two binders represented by the same integer in different terms" $
+      alphaEquiv Foil.emptyScope (nested 0 1 First) (nested 1 0 Second) `shouldBe` False
+    it "agrees with the binding positions for all 144 pairs" $
+      [alphaEquiv Foil.emptyScope a b | (a, _) <- terms, (b, _) <- terms]
+        `shouldBe` [x == y | (_, x) <- terms, (_, y) <- terms]
+
+  describe "comparison under outer binders" $ do
+    it "uses the supplied pairing in a field, including through the level-map entry points" $
+      withTwoNames $ \scope x y -> do
+        let a = annId scope x
+            b = annId scope y
+            i = Foil.nameId x
+            j = Foil.nameId y
+            left = IntMap.singleton i 0
+            right = IntMap.singleton j 0
+        alphaEquiv scope a b `shouldBe` False
+        bindPairs 0 mempty mempty [(i,j)] scope a b `shouldBe` True
+        alphaEquivEnv 1 left right scope a b `shouldBe` True
+        case (a,b) of
+          (Node (Lam l), Node (Lam r)) ->
+            alphaEquivScopedEnv 1 left right scope l r `shouldBe` True
+          _ -> expectationFailure "expected two abstractions"
+
+    it "leaves the partner of a shadowed name unmatched" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        Foil.withFreshIn (Foil.NameRange 1 1) Foil.emptyScope $ \y ->
+          let c = Foil.pairBinders Foil.identity x y
+           in Foil.withFresh (Foil.extendScope y Foil.emptyScope) $ \z ->
+                case Foil.sink (plainChain 1) of
+                  Node (Lam (ScopedAST u _)) -> do
+                    let d = Foil.pairBinders c u z
+                    Foil.correspond d (Foil.nameOf u) (Foil.sink (Foil.nameOf y)) `shouldBe` False
+                    Foil.correspond d (Foil.nameOf u) (Foil.nameOf z) `shouldBe` True
+                    Foil.correspond c (Foil.nameOf x) (Foil.nameOf y) `shouldBe` True
+                  _ -> expectationFailure "expected an abstraction"
+
   describe "the rename path" $ do
     it "accepts the shifted chain (every binder differs)" $ do
       alphaEquiv Foil.emptyScope (plainChain 300) (shiftedChain 300)

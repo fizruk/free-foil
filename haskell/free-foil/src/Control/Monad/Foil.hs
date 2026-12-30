@@ -117,7 +117,14 @@ module Control.Monad.Foil (
   unsafeUnifyPatternBinders,
   UnifiablePattern(..),
   UnifiableInPattern(..),
+  -- * Comparing terms under binders
+  Correspondence,
+  identity,
+  pairBinders,
+  correspond,
+  MatchPattern(..),
   AlphaEquiv(..),
+  -- * Sets of binders
   NameBinders,
   emptyNameBinders,
   mergeNameBinders,

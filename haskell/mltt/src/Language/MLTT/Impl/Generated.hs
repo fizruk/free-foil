@@ -87,6 +87,7 @@ deriveBinaryPattern ''Pattern'
 -- unify when they have the same shape, so conversion tells apart
 -- @λ (x, _) ⇒ x@ and @λ (_, y) ⇒ y@, although each pattern binds one name.
 instance Foil.UnifiablePattern (Pattern' a)
+instance Foil.MatchPattern (Pattern' a)
 
 -- | Ignore source positions when unifying patterns.
 instance Foil.UnifiableInPattern Raw.BNFC'Position where

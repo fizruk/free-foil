@@ -121,6 +121,10 @@ spec = do
       rejected (nameBindersOuter (emptyNameBinders :: NameBinders VoidS VoidS))
     it "of NameBinders (the inner scope)" $
       rejected (nameBindersInner (emptyNameBinders :: NameBinders VoidS VoidS))
+    it "of either side of a correspondence" $ do
+      rejected (coerce :: Correspondence n m -> Correspondence l m)
+      rejected (coerce :: Correspondence n m -> Correspondence n l)
+      rejected (identity :: Correspondence n m)
     it "of a NameMap" $
       rejected (anyNameMap (emptyNameMap :: NameMap VoidS Char))
     it "of ExtWithin (the outer scope)" $
