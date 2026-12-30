@@ -15,8 +15,20 @@ import           Test.Hspec
 ident :: ScopedAST NameBinder ExprF VoidS
 ident = withFresh emptyScope $ \x -> ScopedAST x (Var (nameOf x))
 
+-- Observe only variable occurrences, in the original scope of the term.
+occurrences :: Expr n -> [Either Int Int]
+occurrences = convertFromASTWith collect pure (const ()) id (Left . nameId) Right
+  where
+    collect (AppF f x) = f ++ x
+    collect (LamF (_, body)) = body
+
 spec :: Spec
 spec = do
+  it "distinguishes a free name from a bound occurrence with the same id" $
+    withFresh emptyScope $ \a ->
+      let closedId = lam emptyScope (\_ x -> Var (nameOf x))
+      in occurrences (AppE (Var (nameOf a)) (sink closedId)) `shouldBe` [Left 0, Right 0]
+
   binderSpec
   commonBinderSpec
   commonPatternSpec

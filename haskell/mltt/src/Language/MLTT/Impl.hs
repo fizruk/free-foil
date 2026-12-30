@@ -152,7 +152,7 @@ extendEnv ctx binder full visibility env = Env
 
 -- | Print a term, showing top-level definitions by name and bound variables by
 -- their index.
-display :: Foil.Distinct n => Env n -> Term n -> RenderedTerm
+display :: Env n -> Term n -> RenderedTerm
 display env = RenderedTerm . showTermWith intToVarIdent (envDisplay env)
 
 -- * Results
