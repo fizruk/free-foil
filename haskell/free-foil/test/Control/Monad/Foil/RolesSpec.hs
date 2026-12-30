@@ -147,6 +147,13 @@ spec = do
       rejected (coerce :: Weakening n l -> Weakening m l)
       rejected (coerce :: Weakening n l -> Weakening n m)
 
+  describe "pattern transport" $ do
+    it "cannot coerce either endpoint" $ do
+      rejected (coerce :: PatternTransport n o -> PatternTransport l o)
+      rejected (coerce :: PatternTransport n o -> PatternTransport n l)
+    it "cannot start with the identity between unrelated scopes" $
+      rejected (verbatimTransport :: PatternTransport n o)
+
   describe "structural weakening" $ do
     it "rejects an arbitrary function on names" $
       rejected (sinkabilityProof :: (Name n -> Name l) -> Name n -> Name l)
