@@ -63,18 +63,19 @@ type Term = AST Foil.NameBinder LamSig
 
 -- | A chain of @n@ binders over the empty scope.
 --
--- The continuation is handed the innermost scope, the chain, and the scope
--- before each binder, innermost first.
+-- Check freshness once, outside the timed operations.
 withChain
   :: forall r. Int
   -> (forall l. Foil.Distinct l
-        => Foil.NameBinderList Foil.VoidS l -> r)
+        => Foil.FreshPattern Foil.NameBinderList Foil.VoidS l -> r)
   -> r
 withChain total cont = go total Foil.emptyScope Foil.NameBinderListEmpty
   where
     go :: forall i. Foil.Distinct i
        => Int -> Foil.Scope i -> Foil.NameBinderList Foil.VoidS i -> r
-    go 0 _scope chain = cont chain
+    go 0 _scope chain = case Foil.checkFreshPattern Foil.emptyScope chain of
+      Nothing -> error "expected a fresh chain"
+      Just fresh -> cont fresh
     go k scope chain =
       Foil.withFresh scope $ \binder ->
         go (k - 1) (Foil.extendScope binder scope) (Foil.snocNameBinderList chain binder)
@@ -94,7 +95,7 @@ spine uses (first :| rest) = foldl' apply (Var first) (map Var more)
 -- * The two directions
 
 -- | Ask once: one 'supportOf', then one thinning.
-thinOnce :: Foil.NameBinderList Foil.VoidS l -> Term l -> Int
+thinOnce :: Foil.FreshPattern Foil.NameBinderList Foil.VoidS l -> Term l -> Int
 thinOnce chain term =
   Foil.withThinnedNameBinderList (supportOf term) chain $ \thinned ->
     length (Foil.namesOfPattern thinned)
@@ -119,8 +120,9 @@ askPerBinder scope binders term = fst (peel scope binders term)
          => Foil.Scope m -> Foil.NameBinderList m i -> Term i -> (Int, Term m)
     peel _scope' Foil.NameBinderListEmpty inner = (0, inner)
     peel scope' (Foil.NameBinderListCons binder rest) inner =
-      case (Foil.assertDistinct binder, Foil.assertExt binder) of
-        (Foil.Distinct, Foil.Ext) ->
+      case (Foil.classifyBinder scope' binder, Foil.assertExt binder) of
+        (Foil.Shadows _, _) -> error "expected a fresh binder"
+        (Foil.Fresh b, Foil.Ext) -> Foil.withFreshExt b $
           let (kept, body) = peel (Foil.extendScope binder scope') rest inner
            in case unsinkAST scope' body of
                 Just dropped -> (kept, dropped)
@@ -132,18 +134,19 @@ askPerBinder scope binders term = fst (peel scope binders term)
 -- and @uses@ how many leaves the term has.
 sizedBench :: Int -> Int -> Int -> Benchmark
 sizedBench binders keep uses =
-  withChain binders $ \chain ->
-    case nonEmpty (take keep (Foil.namesOfPattern chain)) of
+  withChain binders $ \fresh ->
+    let chain = Foil.patternOf fresh
+    in case nonEmpty (take keep (Foil.namesOfPattern chain)) of
       Nothing -> error "a benchmark size must use at least one binder"
       Just names ->
         let term = spine uses names
-            once = thinOnce chain term
+            once = thinOnce fresh term
             perBinder = askPerBinder Foil.emptyScope chain term
          in if once /= perBinder
               then error ("the two directions disagree: " <> show (once, perBinder))
               else bgroup (show binders <> " binders, " <> show keep <> " used, "
                             <> show uses <> " leaves")
-                     [ bench "thin once"      (whnf (thinOnce chain) term)
+                     [ bench "thin once"      (whnf (thinOnce fresh) term)
                      , bench "ask per binder"
                          (whnf (askPerBinder Foil.emptyScope chain) term)
                      ]
