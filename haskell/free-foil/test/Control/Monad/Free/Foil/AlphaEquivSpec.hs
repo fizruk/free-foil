@@ -47,8 +47,8 @@ deriveZipMatchK ''LamSig
 type Term = AST Foil.NameBinder LamSig
 
 -- | A binder annotated with a name of the outer scope, as a binder may be
--- annotated with its type. Only 'Foil.unifyPatternsIn' compares the
--- annotations, as it does the payloads of a telescope.
+-- annotated with its type. Compare the annotations before pairing the
+-- binders, as for the fields of a telescope.
 data AnnBinder (n :: Foil.S) (l :: Foil.S) where
   AnnBinder :: Foil.Name n -> Foil.NameBinder n l -> AnnBinder n l
 
@@ -70,6 +70,11 @@ instance Foil.UnifiablePattern AnnBinder where
   unifyPatternsIn _scope l@(AnnBinder x _) r@(AnnBinder y _)
     | x == y    = Foil.unifyPatterns l r
     | otherwise = Foil.NotUnifiable
+
+instance Foil.MatchPattern AnnBinder where
+  matchUnder c (AnnBinder x b) (AnnBinder y d)
+    | Foil.correspond c x y = Just (Foil.pairBinders c b d)
+    | otherwise = Nothing
 
 type AnnTerm = AST AnnBinder LamSig
 

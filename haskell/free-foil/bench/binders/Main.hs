@@ -49,6 +49,7 @@ instance Foil.SinkableK PairPattern
 instance Foil.HasNameBinders PairPattern
 instance Foil.CoSinkable PairPattern
 instance Foil.UnifiablePattern PairPattern
+instance Foil.MatchPattern PairPattern
 
 -- | 'PairPattern' with 'Foil.gnameBinderListOf' for 'Foil.nameBinderListOf'.
 data GPairPattern (n :: Foil.S) (l :: Foil.S) where

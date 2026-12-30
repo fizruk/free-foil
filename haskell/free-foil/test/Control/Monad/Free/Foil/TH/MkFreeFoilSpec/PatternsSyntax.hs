@@ -31,18 +31,21 @@ deriveGenericK ''FFMPattern
 instance Foil.SinkableK FFMPattern
 instance Foil.HasNameBinders FFMPattern
 instance Foil.UnifiablePattern FFMPattern
+instance Foil.MatchPattern FFMPattern
 deriveBinaryPattern ''FFMPattern
 
 deriveGenericK ''FFAPattern
 instance Foil.SinkableK FFAPattern
 instance Foil.HasNameBinders FFAPattern
 instance Foil.UnifiablePattern FFAPattern
+instance Foil.MatchPattern FFAPattern
 deriveBinaryPattern ''FFAPattern
 
 deriveGenericK ''FFNPattern
 instance Foil.SinkableK FFNPattern
 instance Foil.HasNameBinders FFNPattern
 instance Foil.UnifiablePattern FFNPattern
+instance Foil.MatchPattern FFNPattern
 deriveBinaryPattern ''FFNPattern
 
 mkFreeFoilConversions conversionsConfig
