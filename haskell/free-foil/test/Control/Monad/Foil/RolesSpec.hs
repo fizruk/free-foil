@@ -151,6 +151,13 @@ spec = do
     it "cannot forge a local binder or change its region" $ do
       rejected (coerce :: FreshBinder n l -> R.Fresh 'R.Local n l)
       rejected (coerce :: R.Fresh 'R.Global n l -> R.Fresh 'R.Local n l)
+    it "cannot coerce a substitution to a local substitution or change its scopes" $ do
+      rejected (coerce :: Substitution Name i o -> R.LocalSubst Name i o)
+      rejected (coerce :: R.LocalSubst Name i o -> R.LocalSubst Name j o)
+      rejected (coerce :: R.LocalSubst Name i o -> R.LocalSubst Name i l)
+    it "cannot replace a global variable in a local substitution" $
+      rejected (R.replaceLocal :: R.LocalSubst Name i o -> R.Fresh 'R.Global i j
+                               -> Name o -> R.LocalSubst Name j o)
 
   describe "binder order" $
     it "rejects a binder set as a positional pattern" $
