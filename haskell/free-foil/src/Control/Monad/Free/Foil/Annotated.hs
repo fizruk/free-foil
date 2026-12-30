@@ -45,28 +45,16 @@
 -- >   zipMatchWithK (f :^: M0) (TypeOf l) (TypeOf r) =
 -- >     Just (TypeOf (do { a <- l; b <- r; f a b }))
 --
--- __The instance must return 'Just' unconditionally, and lazily.__ Matching is
--- annotation-blind, so it must succeed whatever the annotations are, and the
--- paired annotation is a thunk that the annotation-skipping 'Bifoldable' never
--- forces.
+-- 'alphaEquiv' only checks whether matching succeeds. For this reason
+-- the instance returns 'Just' before pairing any terms. If pairing fails,
+-- the resulting annotation is empty. A generic instance would also compare
+-- the shape of the annotations and reject a match between a node with a
+-- memoised type and one without it.
 --
--- A /strict/ shape, such as @TypeOf '<$>' f l r@ or anything else that yields
--- 'Nothing' when @f@ fails, goes wrong twice over. It breaks blindness, since
--- two nodes with different types would then fail to match. And it /diverges/
--- for a finite or lazily-bottomed annotation (a universe tower ending in
--- 'error', say), because forcing the annotation runs off the end. This is why
--- the held term is a 'Maybe': a plain @term@ field would have no value to pair
--- when @f@ fails, forcing a bottom into the result.
---
--- __Do not reach for the generic instance here.__ It compares the annotation's
--- /shape/, so a node carrying a memoised normal form would fail to match the same
--- node without one. (Nor is 'zipMatchViaChooseLeft' available: an annotation
--- holding terms must /construct/ a value at the result index, and cannot simply
--- pick a side.)
---
--- __Note the asymmetry__ in the instances below: 'Bifunctor' and 'Bitraversable'
--- traverse the annotation, but 'Bifoldable' does /not/. This is deliberate.
--- See 'AnnSig'.
+-- In contrast, 'supportOf' visits every term retained in an annotation.
+-- For cyclic annotations this traversal can diverge. In that case compute
+-- support on an annotation-free representation or provide a terminating
+-- check for the particular kind of annotation.
 module Control.Monad.Free.Foil.Annotated (
   AnnSig(..),
   AnnAST,
@@ -94,13 +82,9 @@ import           Control.Monad.Free.Foil
 -- The annotation is applied to the /term/ parameter, so in an
 -- @'AST' binder ('AnnSig' ann sig) n@ it holds terms in the node's own scope.
 --
--- 'Bifoldable' deliberately __skips the annotation__. That is what makes
--- α-equivalence annotation-blind: 'Control.Monad.Free.Foil.alphaEquiv' consumes a
--- zipped node with 'bifoldMap', so a type annotation is never compared, and two
--- terms that differ only in their annotations are α-equivalent. The price is that
--- 'Control.Monad.Free.Foil.freeVarsOf', which is also 'Bifoldable', does not see
--- variables occurring inside annotations. Use 'freeVarsOfAnnotated' when those
--- matter.
+-- 'bifoldMap' visits the annotation before the signature, in the same
+-- order as 'bitraverse'. Thus 'unsinkAST' checks names used only in the
+-- annotation even when matching ignores it.
 --
 -- @since 0.3.2
 data AnnSig (ann :: Type -> Type) (sig :: Type -> Type -> Type) scope term
@@ -117,9 +101,8 @@ deriving instance (Traversable ann, Traversable (sig scope))
 instance (Functor ann, Bifunctor sig) => Bifunctor (AnnSig ann sig) where
   bimap f g (AnnSig ann sig) = AnnSig (fmap g ann) (bimap f g sig)
 
--- | __The annotation is not folded.__ See 'AnnSig'.
-instance Bifoldable sig => Bifoldable (AnnSig ann sig) where
-  bifoldMap f g (AnnSig _ann sig) = bifoldMap f g sig
+instance (Foldable ann, Bifoldable sig) => Bifoldable (AnnSig ann sig) where
+  bifoldMap f g (AnnSig ann sig) = foldMap g ann <> bifoldMap f g sig
 
 instance (Traversable ann, Bitraversable sig) => Bitraversable (AnnSig ann sig) where
   bitraverse f g (AnnSig ann sig) = AnnSig <$> traverse g ann <*> bitraverse f g sig
@@ -169,11 +152,9 @@ annotationOf = \case
   Var _         -> Nothing
   AnnNode ann _ -> Just ann
 
--- | The free variables of an annotated term, __including__ those occurring inside
--- annotations.
---
--- 'Control.Monad.Free.Foil.freeVarsOf' misses the latter, since 'Bifoldable' skips
--- the annotation (see 'AnnSig').
+-- | List free variables in traversal order, including repeated occurrences
+-- in annotations and bodies. Each pattern contributes its set of free
+-- names once. Use 'freeVarsOf' for a list without duplicates.
 --
 -- @since 0.3.2
 freeVarsOfAnnotated
