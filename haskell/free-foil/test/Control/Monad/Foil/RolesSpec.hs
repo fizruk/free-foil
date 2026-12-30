@@ -147,6 +147,12 @@ spec = do
       rejected (coerce :: Weakening n l -> Weakening m l)
       rejected (coerce :: Weakening n l -> Weakening n m)
 
+  describe "structural weakening" $ do
+    it "rejects an arbitrary function on names" $
+      rejected (sinkabilityProof :: (Name n -> Name l) -> Name n -> Name l)
+    it "cannot weaken the scope itself" $
+      rejected (sinkabilityProof identityWeakening emptyScope)
+
   describe "regional evidence" $ do
     it "cannot coerce a local name to a global name or change its scope" $ do
       rejected (coerce :: R.LocalName n -> R.GlobalName n)
