@@ -18,6 +18,7 @@ ident = withFresh emptyScope $ \x -> ScopedAST x (Var (nameOf x))
 spec :: Spec
 spec = do
   binderSpec
+  commonBinderSpec
   telescopeSpec
   it "substitutePattern checks the count even when the body ignores the binder" $
     withFresh emptyScope $ \x ->
@@ -102,6 +103,49 @@ binderSpec = describe "withOpenedBinder" $ do
       withFresh (extendScope z emptyScope) $ \x ->
         withOpenedBinder emptyScope x $ \fresh _ _ ->
           nameId (nameOf (binderOf fresh)) `shouldBe` nameId (nameOf x)
+
+-- As in Nikolai Kudasov's LambdaPi shadowing example, sink a closed
+-- identity into the scope of a₀ and compare it with a constant function.
+commonBinderSpec :: Spec
+commonBinderSpec = describe "withCommonBinder" $ do
+  it "keeps the free a₀ separate from the bound x₀ in either order" $
+    withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+      in withFreshIn (NameRange 7 7) scope $ \y ->
+        case sink ident of
+          ScopedAST x (Var v) -> do
+            let outer = sink (nameOf a)
+            withCommonBinder scope x y $ \fresh inner left right -> do
+              let z = nameOf (binderOf fresh)
+              (lookupSubst left v, lookupSubst right (nameOf y)) `shouldBe` (z, z)
+              lookupSubst right outer `shouldBe` sink (nameOf a)
+              (nameId z, member z inner) `shouldBe` (7, True)
+              (nullSubstEntries left, nullSubstEntries right) `shouldBe` (False, True)
+            withCommonBinder scope y x $ \fresh _ left right -> do
+              lookupSubst left outer `shouldBe` sink (nameOf a)
+              lookupSubst right v `shouldBe` nameOf (binderOf fresh)
+              (nullSubstEntries left, nullSubstEntries right) `shouldBe` (True, False)
+          _ -> expectationFailure "expected the identity"
+
+  it "allocates a new name when both binders shadow" $
+    withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+      in case sink ident of
+        ScopedAST x (Var v) ->
+          withCommonBinder scope x x $ \fresh _ left right -> do
+            let z = nameOf (binderOf fresh)
+            member z scope `shouldBe` False
+            (lookupSubst left v, lookupSubst right v) `shouldBe` (z, z)
+        _ -> expectationFailure "expected the identity"
+
+  it "prefers the left id when both are available" $
+    withFreshIn (NameRange 7 7) emptyScope $ \x ->
+    withFresh emptyScope $ \y ->
+      withCommonBinder emptyScope x y $ \fresh _ left right -> do
+        let z = nameOf (binderOf fresh)
+        nameId z `shouldBe` 7
+        (lookupSubst left (nameOf x), lookupSubst right (nameOf y)) `shouldBe` (z, z)
+        (nullSubstEntries left, nullSubstEntries right) `shouldBe` (True, False)
 
 -- A small instance of the dependent context in Renata Shakirova and
 -- Nikolai Kudasov's free-foil-NBE example. Types here are variables.
