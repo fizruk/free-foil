@@ -398,6 +398,31 @@ withOpenedBinder scope b k = refreshBinder scope b $ \y ->
 -- in the scope of @a₀@, opening @λx₀. x₀@ and @λy₇. a₀@ together lets
 -- us build @λz₇. (z₇, a₀)@. Only the left binder shadows @a₀@.
 --
+-- The bodies can have different representations. Open @λx₀. x₀@ from
+-- the free foil example and @λy₇. λz₀. y₇@ from the handwritten example.
+-- Both outer binders become @x₀@, so the inner binder must move.
+--
+-- >>> import qualified Control.Monad.Free.Foil as F
+-- >>> import qualified Control.Monad.Free.Foil.Example as A
+-- >>> import qualified Control.Monad.Foil.Example as H
+-- >>> import Control.Monad.Foil.Relative (liftRM)
+-- >>> :{
+-- withFresh emptyScope $ \x ->
+--   withFreshIn (NameRange 7 7) emptyScope $ \y ->
+--     withFreshIn (NameRange 0 0) (extendScope y emptyScope) $ \z ->
+--       let a = F.Var (nameOf x)
+--           b = H.LamE z (H.VarE (sink (nameOf y)))
+--       in withCommonBinder emptyScope x y $ \fresh inner left right ->
+--            ( A.LamE (binderOf fresh) (F.substitute inner (mapSubstEntries F.Var left) a)
+--            , H.LamE (binderOf fresh) (liftRM inner (lookupSubst right) b) )
+-- :}
+-- (λx0. x0,λx0. λx1. x0)
+--
+-- The left renaming has no entries, so @substitute@ reuses the syntax.
+-- On the right, @liftRM@ looks up each variable as it traverses the body.
+-- An empty renaming preserves ids. Reusing an evaluated term may also
+-- require the definitions of those ids to agree.
+--
 -- For comparison alone, use 'pairBinders'.
 --
 -- @since 0.7.0
