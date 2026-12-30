@@ -13,7 +13,7 @@ import qualified Control.Monad.Foil              as Foil
 import           Control.Monad.Free.Foil         (AST (Var))
 import           Control.Monad.Free.Foil.Example (Expr, pattern LamE)
 
--- Weaken a closed identity in Nikolai Kudasov's λ-calculus example.
+-- Weaken a closed identity.
 -- Its binder keeps id 0, even in a scope that already contains id 0.
 identity :: Expr Foil.VoidS
 identity = Foil.withFresh Foil.emptyScope $ \x -> LamE x (Var (Foil.nameOf x))

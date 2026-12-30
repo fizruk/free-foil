@@ -216,9 +216,8 @@ foldrTelescope step (TelescopeCons label ty b rest) z =
 instance (Sinkable e, RelMonad Name e) => SinkableK (Telescope label e) where
   sinkabilityProofK = sinkabilityProofKViaCoSinkable
 
--- | Visit each type before its binder. Following Nikolai Kudasov's
--- telescope comparison, labels record spellings. A client can read both
--- labels when it pairs the binders.
+-- | Visit each type before its binder. The binder callback receives
+-- both spellings.
 instance Align (Telescope label e) where
   type Label (Telescope label e) = label
   align _ _ c TelescopeEmpty TelescopeEmpty = Just c

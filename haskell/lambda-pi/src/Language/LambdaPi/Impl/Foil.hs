@@ -528,8 +528,8 @@ unsafeEqExpr e1 e2 = case (e1, e2) of
   (UniverseE, UniverseE) -> True
   _ -> False
 
--- | Following Nikolai Kudasov's comparison of free foil terms, compare
--- bodies in their own scopes, pairing the binders of matching patterns.
+-- | Pair the binders of matching patterns and compare the bodies
+-- in their own scopes.
 instance AlphaEquiv Expr where
   alphaEquivUnder c e1 e2 = case (e1, e2) of
     (VarE x, VarE y) -> correspond c x y
