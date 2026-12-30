@@ -392,6 +392,28 @@ withOpenedBinder
 withOpenedBinder scope b k = refreshBinder scope b $ \y ->
   k (UnsafeFreshBinder y) (extendScope y scope) (\env -> addRename (sink env) b (nameOf y))
 
+-- | Open two binders in one fresh scope. Apply 'lookupSubst' to each
+-- renaming to move occurrences in the corresponding body. For example,
+-- in the scope of @a₀@, opening @λx₀. x₀@ and @λy₇. a₀@ together lets
+-- us build @λz₇. (z₇, a₀)@. Only the left binder shadows @a₀@.
+--
+-- For comparison alone, use 'pairBinders'.
+--
+-- @since 0.7.0
+{-# INLINE withCommonBinder #-}
+withCommonBinder
+  :: Distinct n => Scope n -> NameBinder n l -> NameBinder n r
+  -> (forall m. DExt n m => FreshBinder n m -> Scope m
+      -> Substitution Name l m -> Substitution Name r m -> a)
+  -> a
+withCommonBinder scope x y k = case classifyBinder scope x of
+  Fresh fresh -> withFreshExt fresh $
+    k fresh (extendScope x scope) identitySubst
+      (addRename (sink identitySubst) y (nameOf x))
+  Shadows _ -> withOpenedBinder scope y $ \fresh inner under ->
+    k fresh inner (addRename (sink identitySubst) x (nameOf (binderOf fresh)))
+      (under identitySubst)
+
 -- | A pattern whose binders are each fresh for the scope immediately
 -- before them. The outer scope itself may contain shadowing.
 --
