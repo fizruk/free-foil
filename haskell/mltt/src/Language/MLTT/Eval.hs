@@ -162,6 +162,13 @@ nf scope defs term = case whnf scope defs term of
     Node node -> etaReduce scope (Node (bimap nfScoped (nf scope defs) node))
   where
     nfScoped :: ScopedTerm' a n -> ScopedTerm' a n
+    nfScoped (ScopedAST pat@(PatternVar _ x) body)
+      -- For a single binder this check establishes distinctness, so
+      -- we can reuse the body without building a substitution.
+      | not (Foil.member (Foil.nameOf x) scope) =
+          case (Foil.assertExt x, Foil.assertDistinct x) of
+            (Foil.Ext, Foil.Distinct) -> ScopedAST pat
+              (nf (Foil.extendScope x scope) (extendDefs x defs) body)
     nfScoped (ScopedAST binder body) =
       -- A stored binder can shadow a free name in a definition. Refresh
       -- it before weakening the definitions into the body.
