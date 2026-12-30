@@ -9,7 +9,7 @@
 -- The raw types below only serve Template Haskell.
 {-# OPTIONS_GHC -Wno-unused-top-binds #-}
 -- | The laws of 'Foil.CoSinkable', with the agreement of
--- 'Foil.nameBinderListOf' and 'Foil.withPattern', for the ways to get an
+-- 'Foil.nameBinderListOf' and 'Foil.foldrPattern', for the ways to get an
 -- instance that no other suite covers: 'mkCoSinkableFoilPattern',
 -- 'deriveCoSinkable' and the generic defaults of this package. The
 -- pattern types consist of wildcards, variables and pairs, so that the
@@ -75,7 +75,7 @@ spec = do
     coSinkableSpec twoPatternNames genTwoPattern
   describe "a pattern with the generic defaults" $ do
     coSinkableSpec genericPatternNames genGenericPattern
-    it "gnameBinderListOf lists the binders in the order of withPattern" $
+    it "gnameBinderListOf lists the binders in the order of foldrPattern" $
       forAllShow (genPatternCase genGenericPattern) (showPatternCase genericPatternNames) $
         \(PatternCase _ p) ->
           nameBinderListNames (Foil.gnameBinderListOf p) === patternRawNames p

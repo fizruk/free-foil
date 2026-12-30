@@ -1093,12 +1093,15 @@ mkFreeFoilWith FreeFoilOptions{..} config@FreeFoilConfig{..} = checkSignatureIns
               ]
             _ -> return ()
       coSinkClauses <- mapM (mkCoSinkabilityProofClause config) flatCons
+      mappedClauses <- forM flatCons $ \(con, fields) ->
+        mappedPatternClause (toConName config con) (map (isBindingFieldSort . bindingFieldSortOf config) fields)
       withPatClauses <- mapM (mkWithPatternClause config) flatCons
       listClauses <- mapM (mkNameBinderListOfClause config) flatCons
       return
         [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) bindingT)
             [ noPayloadEquation bindingT
             , FunD 'Foil.coSinkabilityProof coSinkClauses
+            , FunD 'Foil.withMappedPattern mappedClauses
             , FunD 'Foil.withPattern withPatClauses
             , FunD 'Foil.nameBinderListOf listClauses
             ]
