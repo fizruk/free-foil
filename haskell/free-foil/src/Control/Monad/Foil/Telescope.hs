@@ -238,18 +238,23 @@ data Param label e l = Param
   , paramType  :: e l
   }
 
--- | The steps of a telescope, outermost first.
+-- | The steps of a telescope, outermost first. Producing the first
+-- parameter evaluates the whole chain of binders. Labels and payloads
+-- remain lazy.
 --
 -- @since 0.4.0
 telescopeParams
   :: (Sinkable e, Distinct l)
   => Telescope label e n l -> [Param label e l]
-telescopeParams TelescopeEmpty = []
-telescopeParams (TelescopeCons label ty binder rest) =
-  case (assertExt binder, assertExt (telescopeBinders rest)) of
-    (Ext, Ext) ->
-      Param label (sink (nameOf binder)) (sink ty)
-        : telescopeParams rest
+telescopeParams = snd . go
+  where
+    -- Share the evidence for each suffix with the preceding step.
+    go :: (Sinkable e, Distinct l)
+       => Telescope label e i l -> (ExtEvidence i l, [Param label e l])
+    go TelescopeEmpty = (Ext, [])
+    go (TelescopeCons label ty binder rest) =
+      case (assertExt binder, go rest) of
+        (Ext, (Ext, ps)) -> (Ext, Param label (sink (nameOf binder)) (sink ty) : ps)
 
 -- | The chain of binders a telescope forms.
 --
