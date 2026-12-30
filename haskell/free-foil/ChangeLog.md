@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `addSubstList`, `addSubstPattern`, and `substitutePattern` return `Either ArityError` and require one argument per binder occurrence. A shortage gives `Left Missing` and a surplus gives `Left Surplus`. Previously, supplying too few arguments could raise an exception and extras were ignored. The check inspects the list spine without evaluating the arguments.
 - `withRefreshedPattern`, `withFreshPattern`, and `withRefreshedPattern'` require `Payload p ~ NoPayload`. In `(x : a)` the type already needs the image of `a`. Use `withSubstitutedPattern substitutePayload scope env pat` and take the extended substitution in the continuation. To refresh every binder use `withMappedPattern freshBinder extendSubstitution sink substitutePayload scope env pat`.
 - Declare `Payload` in every hand-written `CoSinkable` instance, including generic ones. For a pattern of names, enable `TypeFamilies` and write `instance CoSinkable Pat where type Payload Pat = NoPayload`. If the pattern or a subpattern contains scoped fields, declare their type and implement `withMappedPattern` and `foldrPattern` as in `Telescope`.
 - Enable `TypeFamilies` for `deriveCoSinkable`, `mkCoSinkableFoilPattern`, `mkInstancesFoil`, and `mkFreeFoil`. The generated instances declare `NoPayload`. If a nested pattern has scoped fields (e.g. a telescope), write the instance by hand and delegate `withMappedPattern` and `foldrPattern` to it. Previously substitution and support skipped these fields.

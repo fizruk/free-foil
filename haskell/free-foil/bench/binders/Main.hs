@@ -178,7 +178,7 @@ listedSome (SomePattern pattern) = size (Foil.nameBinderListOf pattern)
 {-# NOINLINE substSome #-}
 substSome :: [AST PairPattern LamSig Foil.VoidS] -> SomePattern -> Bool
 substSome args (SomePattern pattern) =
-  Foil.nullSubst (Foil.addSubstPattern Foil.identitySubst pattern args)
+  either (error . show) Foil.nullSubstEntries (Foil.addSubstPattern Foil.identitySubst pattern args)
 
 -- | A chain of λ-abstractions, each binding a pair of names, with a variable
 -- bound by the outermost one at the bottom.
@@ -264,7 +264,7 @@ main =
               ]
           , bgroup "addSubstPattern, generic pattern of 2"
               [ bench "known type"   $
-                  whnf (\p -> Foil.nullSubst (Foil.addSubstPattern Foil.identitySubst p args)) pair
+                  whnf (\p -> either (error . show) Foil.nullSubstEntries (Foil.addSubstPattern Foil.identitySubst p args)) pair
               , bench "a dictionary" $ whnf (substSome args) (SomePattern pair)
               ]
           , bgroup "1000 nested generic patterns of 2"

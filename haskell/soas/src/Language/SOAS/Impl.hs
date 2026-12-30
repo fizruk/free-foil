@@ -19,7 +19,7 @@ module Language.SOAS.Impl where
 
 
 import Data.List (find)
-import Data.Bifunctor
+import Data.Bitraversable (bitraverse)
 import qualified Control.Monad.Foil as Foil
 import           Control.Monad.Free.Foil
 import Language.SOAS.Impl.Generated
@@ -59,30 +59,31 @@ type OpTyping = OpTyping' Raw.BNFC'Position Foil.VoidS
 lookupSubst :: Raw.MetaVarIdent -> [Subst] -> Maybe Subst
 lookupSubst m = find $ \(Subst _loc m' _ _) -> m == m'
 
--- | Apply meta variable substitutions to a term.
+-- | Apply metavariable substitutions to a term. Check the arity of each
+-- occurrence of a substituted metavariable, including nested arguments.
 --
 -- >>> applySubsts Foil.emptyScope ["?m[x y] ↦ Lam(z. App(z, App(x, y)))"] "Lam(x. ?m[App(x, ?m[x, x]), x])"
--- Lam (x0 . Lam (x2 . App (x2, App (App (x0, Lam (x2 . App (x2, App (x0, x0)))), x0))))
+-- Right Lam (x0 . Lam (x2 . App (x2, App (App (x0, Lam (x2 . App (x2, App (x0, x0)))), x0))))
 --
 -- >>> applySubsts Foil.emptyScope ["?m[x y] ↦ App(y, x)"] "Lam(f. Lam(x. ?m[?m[x, f], f]))"
--- Lam (x0 . Lam (x1 . App (x0, App (x0, x1))))
-applySubsts :: Foil.Distinct n => Foil.Scope n -> [Subst] -> Term n -> Term n
+-- Right Lam (x0 . Lam (x1 . App (x0, App (x0, x1))))
+applySubsts :: Foil.Distinct n => Foil.Scope n -> [Subst] -> Term n -> Either Foil.ArityError (Term n)
 applySubsts scope substs term =
   case term of
-    MetaVar _loc m args | Just (Subst _ _ binders body) <- lookupSubst m substs ->
-      let args' = map (applySubsts scope substs) args
-       in substitutePattern scope Foil.voidSubst binders args' body
-    Var{} -> term
-    -- NOTE: generic recursive processing!
-    Node node -> Node (bimap goScoped (applySubsts scope substs) node)
+    MetaVar _loc m args | Just (Subst _ _ binders body) <- lookupSubst m substs -> do
+      args' <- traverse (applySubsts scope substs) args
+      substitutePattern scope Foil.voidSubst binders args' body
+    Var{} -> Right term
+    Node node -> Node <$> bitraverse goScoped (applySubsts scope substs) node
   where
     goScoped (ScopedAST binders body) =
       case Foil.assertDistinct binders of
         Foil.Distinct ->
           let scope' = Foil.extendScopePattern binders scope
-           in ScopedAST binders (applySubsts scope' substs body)
+           in ScopedAST binders <$> applySubsts scope' substs body
 
--- | Check if a (simultaneous) substitution is a solution to a set of constraints:
+-- | A simultaneous substitution must satisfy all constraints. An arity
+-- mismatch makes the result false. Use 'checkSolution' for the reason.
 --
 -- >>> isSolutionFor ["?m[x y] ↦ App(y, x)"] ["∀ f x. ?m[?m[x, f], f] = App(f, App(f, x))"]
 -- True
@@ -103,13 +104,24 @@ applySubsts scope substs term =
 -- >>> isSolutionFor ["?m[y] ↦ Lam2(a b. b)"] ["∀ . ?m[Z()] = Lam2(a b. a)"]
 -- False
 isSolutionFor :: [Subst] -> [Constraint] -> Bool
-isSolutionFor substs = all isSatisfied
+isSolutionFor substs constraints = checkSolution substs constraints == Right True
+
+-- | Distinguish an arity mismatch from a well-formed equation that fails.
+--
+-- >>> checkSolution ["?m[x] ↦ x"] ["∀ . ?m[] = Z()"]
+-- Left Missing
+-- >>> checkSolution ["?m[x] ↦ x"] ["∀ . ?m[Z(), W()] = Z()"]
+-- Left Surplus
+-- >>> checkSolution ["?m[x] ↦ x"] ["∀ . ?m[Z()] = W()"]
+-- Right False
+checkSolution :: [Subst] -> [Constraint] -> Either Foil.ArityError Bool
+checkSolution substs constraints = and <$> traverse isSatisfied constraints
   where
     isSatisfied (ConstraintEq _loc binders l r) =
       case Foil.assertDistinct binders of
         Foil.Distinct ->
           let scope = Foil.extendScopePattern binders Foil.emptyScope
-          in alphaEquiv scope (applySubsts scope substs l) (applySubsts scope substs r)
+          in alphaEquiv scope <$> applySubsts scope substs l <*> applySubsts scope substs r
 
 -- * Entrypoint
 
