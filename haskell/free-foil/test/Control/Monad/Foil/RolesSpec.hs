@@ -20,6 +20,7 @@ import           Test.ShouldNotTypecheck   (shouldNotTypecheck)
 
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks
+import qualified Control.Monad.Foil.Regions as R
 
 -- * Coercions that change a scope index (none of these typecheck)
 
@@ -142,6 +143,14 @@ spec = do
           rejected (scopeUnionLeft u)
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
+
+  describe "regional evidence" $ do
+    it "cannot coerce a local name to a global name or change its scope" $ do
+      rejected (coerce :: R.LocalName n -> R.GlobalName n)
+      rejected (coerce :: R.LocalName n -> R.LocalName l)
+    it "cannot forge a local binder or change its region" $ do
+      rejected (coerce :: FreshBinder n l -> R.Fresh 'R.Local n l)
+      rejected (coerce :: R.Fresh 'R.Global n l -> R.Fresh 'R.Local n l)
 
   describe "binder order" $
     it "rejects a binder set as a positional pattern" $

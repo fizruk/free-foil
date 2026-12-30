@@ -33,6 +33,7 @@ library
       Control.Monad.Foil.Example
       Control.Monad.Foil.Internal
       Control.Monad.Foil.Internal.ValidNameBinders
+      Control.Monad.Foil.Regions
       Control.Monad.Foil.Registry
       Control.Monad.Foil.Relative
       Control.Monad.Foil.Telescope
@@ -112,6 +113,7 @@ test-suite spec
       Control.Monad.Foil.NameMapSpec
       Control.Monad.Foil.NameRangeSpec
       Control.Monad.Foil.PatternTransportSpec
+      Control.Monad.Foil.RegionsSpec
       Control.Monad.Foil.RolesSpec
       Control.Monad.Foil.SinkableSpec
       Control.Monad.Foil.SubstitutionSpec
