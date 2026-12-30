@@ -8,10 +8,43 @@ module Control.Monad.Foil.SubstitutionSpec (spec) where
 
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Example (Expr (..))
+import           Data.Functor.Const         (Const (..))
 import           Test.Hspec
 
 spec :: Spec
-spec = describe "explicit substitution entries" $ do
+spec = do
+  entriesSpec
+  describe "addSubstList" $ do
+    it "checks the list spine and leaves each argument lazy" $
+      withFresh emptyScope $ \x -> do
+        let one = NameBinderListCons x NameBinderListEmpty
+            env = voidSubst :: Substitution (Const Int) VoidS VoidS
+            check xs = nullSubstEntries <$> addSubstList env one xs
+            delayed = error "argument forced"
+        check [] `shouldBe` Left Missing
+        check [delayed] `shouldBe` Right False
+        check (repeat delayed) `shouldBe` Left Surplus
+        check (delayed : delayed : error "tail forced") `shouldBe` Left Surplus
+        (nullSubstEntries <$> addSubstList env NameBinderListEmpty []) `shouldBe` Right True
+        (nullSubstEntries <$> addSubstList env NameBinderListEmpty [delayed]) `shouldBe` Left Surplus
+
+    it "consumes both arguments when a binder hides its predecessor" $
+      withFresh emptyScope $ \x ->
+        let ident :: Expr VoidS
+            ident = withFresh emptyScope $ \y -> LamE y (VarE (nameOf y))
+        in case sink ident of
+          LamE y (VarE v) -> do
+            let pair = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+                image args = do
+                  env <- addSubstPattern voidSubst pair (map Const args)
+                  pure (lookupSubstWith (const Nothing) (Just . getConst) env v)
+            image "x" `shouldBe` Left Missing
+            image "xy" `shouldBe` Right (Just 'y')
+            image "xyz" `shouldBe` Left Surplus
+          _ -> expectationFailure "expected the identity"
+
+entriesSpec :: Spec
+entriesSpec = describe "explicit substitution entries" $ do
   it "distinguishes two representations of the identity" $
     withFresh emptyScope $ \b -> do
       let x = nameOf b
