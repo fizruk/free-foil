@@ -219,6 +219,28 @@ spec = do
         , alphaEquiv scope shadowing identity'
         , alphaEquiv scope identity' shadowing ])
         `shouldBe` [False, False, True, True]
+    it "pairs binders by position even when their ids decrease" $
+      withFresh emptyScope $ \x ->
+      withFresh (extendScope x emptyScope) $ \y ->
+      withFreshIn (NameRange 4 4) emptyScope $ \u ->
+      withFreshIn (NameRange 1 1) (extendScope u emptyScope) $ \v ->
+        let xy = PatternPair (PatternVar x) (PatternVar y)
+            uv = PatternPair (PatternVar u) (PatternVar v)
+            varX = VarE (sink (nameOf x))
+            varU = VarE (sink (nameOf u))
+            varV = VarE (nameOf v)
+            eq = alphaEquiv emptyScope
+         in [ eq (LamE xy varX) (LamE uv varU)
+            , eq (LamE xy varX) (LamE uv varV)
+            , eq (PiE xy UniverseE varX) (PiE uv UniverseE varU)
+            , eq (PiE xy UniverseE varX) (PiE uv UniverseE varV) ]
+              `shouldBe` [True, False, True, False]
+    it "distinguishes the two positions of a wildcard" $
+      withFresh emptyScope $ \x ->
+        let left = PatternPair (PatternVar x) PatternWildcard
+            right = PatternPair PatternWildcard (PatternVar x)
+         in alphaEquiv emptyScope (LamE left UniverseE) (LamE right UniverseE)
+              `shouldBe` False
     it "refreshExpr is correct" $ property $ \(ExprWithFresh t t') ->
       refreshExpr emptyScope t `unsafeEqExpr` t'
     it "alphaEquiv is correct" $ property $ \(AlphaEquivPair equiv t t') ->
