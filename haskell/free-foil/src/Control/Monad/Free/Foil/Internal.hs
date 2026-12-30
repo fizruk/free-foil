@@ -188,7 +188,7 @@ substitute = goSubst
       -- name, deleting its entry. Binders that shadow the ambient scope are
       -- left as they stand, as on the no-clash path below. A caller that wants
       -- them refreshed asks 'substituteRefreshed'.
-      | Foil.nullSubst subst = unsafeCoerce term
+      | Foil.nullSubstEntries subst = unsafeCoerce term
       | otherwise = go term
       where
         -- The substitution is known non-empty here, and it can only change
