@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Vary the number of arguments in Nikolai Kudasov's SOAS examples.
+-- | Vary the number of arguments in the SOAS examples.
 module Language.SOAS.SubstitutionSpec (spec) where
 
 import Control.Monad.Foil (ArityError (..))

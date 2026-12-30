@@ -1594,8 +1594,8 @@ pairBinders :: Correspondence n m -> NameBinder n i -> NameBinder m j
 pairBinders c a b = pairIds c (nameId (nameOf a)) (nameId (nameOf b))
 {-# INLINE pairBinders #-}
 
--- | Following Nikolai Kudasov's alphaEquivLoops, assign a common level
--- to distinct ids. For equal ids deletion restores comparison by id.
+-- | Assign a common level to distinct ids. For equal ids, remove
+-- any shadowed entries to restore comparison by id.
 --
 -- @since 0.7.0
 pairIds :: Correspondence n m -> Int -> Int -> Correspondence i j

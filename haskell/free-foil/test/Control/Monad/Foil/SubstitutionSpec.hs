@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE GADTs     #-}
 
--- | Explicit entries in substitutions for Nikolai Kudasov's λ-calculus.
+-- | Explicit entries in substitutions for the untyped λ-calculus.
 -- Distinguishing a stored value from a name follows the evaluator in
 -- Renata Shakirova and Nikolai Kudasov's free-foil-NBE.
 module Control.Monad.Foil.SubstitutionSpec (spec) where

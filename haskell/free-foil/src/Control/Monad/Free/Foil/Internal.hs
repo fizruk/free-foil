@@ -483,9 +483,8 @@ alphaEquivScopedEnv
 alphaEquivScopedEnv k ls rs _ = Foil.alphaEquivUnder (Foil.Paired k ls rs)
 
 -- | Keep the two workers together so GHC can specialise their mutual
--- recursion at a known signature, as in Nikolai Kudasov's original
--- implementation. While binder ids coincide, the two indices stay
--- independent but comparison needs no renaming maps.
+-- recursion at a known signature. While binder ids coincide, the two
+-- indices stay independent but comparison needs no renaming maps.
 --
 -- @since 0.6.1
 data AlphaEquivLoops p sig = AlphaEquivLoops

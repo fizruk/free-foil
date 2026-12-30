@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -fdefer-type-errors -Wno-deferred-type-errors #-}
 
--- | Rejected applications of the artifact API, following Nikolai Kudasov's
+-- | Rejected applications of the artifact API, following the
 -- 'shouldNotTypecheck' tests in Control.Monad.Foil.RolesSpec.
 module Control.Monad.Free.Foil.ArtifactSpec (spec) where
 

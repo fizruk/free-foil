@@ -77,7 +77,7 @@ spec = do
         `shouldBe` False
 
   describe "conversion under shadowing" $ do
-    -- Adapt Nikolai Kudasov's square from ParametersSpec. Substituting z
+    -- Adapt the square from ParametersSpec. Substituting z
     -- under the binder of a gives x and a the same internal name.
     let lhs = "let z = (λ w ⇒ λ x ⇒ g x x : A → A → A) in (λ a ⇒ z : A → A → A → A)"
         checkRefl rhs = run (unlines

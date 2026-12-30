@@ -7,8 +7,8 @@
 -- The generic instance below deliberately omits its associated type.
 {-# OPTIONS_GHC -Wno-missing-methods #-}
 
--- | Neither a generated wrapper around Nikolai Kudasov's telescope nor
--- an instance missing its declaration may silently inherit 'NoPayload'.
+-- | Neither a generated wrapper around a telescope nor an instance
+-- missing its declaration may silently inherit 'NoPayload'.
 module Control.Monad.Foil.GeneratedPayloadSpec (spec) where
 
 import           Control.Exception               (TypeError (..), evaluate)

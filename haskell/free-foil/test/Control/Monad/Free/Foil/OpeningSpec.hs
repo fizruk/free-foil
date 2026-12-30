@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs      #-}
 {-# LANGUAGE RankNTypes #-}
 
--- | Opening a binder in Nikolai Kudasov's untyped λ-calculus example.
+-- | Opening binders and patterns in the untyped λ-calculus.
 module Control.Monad.Free.Foil.OpeningSpec (spec) where
 
 import           Control.Monad.Foil
@@ -105,8 +105,8 @@ binderSpec = describe "withOpenedBinder" $ do
         withOpenedBinder emptyScope x $ \fresh _ _ ->
           nameId (nameOf (binderOf fresh)) `shouldBe` nameId (nameOf x)
 
--- As in Nikolai Kudasov's LambdaPi shadowing example, sink a closed
--- identity into the scope of a₀ and compare it with a constant function.
+-- Sink a closed identity into the scope of a₀ and compare it with
+-- a constant function, as in the LambdaPi shadowing example.
 commonBinderSpec :: Spec
 commonBinderSpec = describe "withCommonBinder" $ do
   it "keeps the free a₀ separate from the bound x₀ in either order" $
