@@ -30,6 +30,7 @@ Fixes:
 
 New:
 
+- `GlobalName` and `LocalName` now have `Sinkable` and `SinkableK` instances. A record containing either can derive `Sinkable` generically. Use `sinkabilityProofKViaSinkable` to supply `sinkabilityProofK` for another type with one scope index.
 - `weakening` witnesses a distinct extension. Use `identityWeakening` for an unchanged scope, `composeWeakening` for successive weakenings, and `underBinder` to weaken a body under a copied binder.
 - `mapSubstEntries` and `nullSubstEntries` operate on the explicit entries of a substitution. `nullSubst` remains available as an alias for `nullSubstEntries`. An explicit `x ↦ x` counts as an entry.
 - `insertNameBindersWith` computes an entry for each binder. For a separate list of entries, `insertNameBinders` reports `Missing` or `Surplus`. Repeated ids consume one entry per occurrence.
