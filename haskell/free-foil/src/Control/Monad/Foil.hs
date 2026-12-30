@@ -37,6 +37,8 @@ module Control.Monad.Foil (
   withFreshExt,
   withOpenedBinder,
   withCommonBinder,
+  withCommonNames,
+  withCommonPatternBy,
   FreshPattern,
   patternOf,
   checkFreshPattern,
