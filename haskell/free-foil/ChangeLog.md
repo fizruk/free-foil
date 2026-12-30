@@ -29,6 +29,7 @@ Breaking changes:
 
 Fixes:
 
+- `assertExt` now evaluates every binder in the pattern. Previously, `assertExt (undefined :: NameBinder n VoidS)` allowed a name to escape into the empty scope. Pass a defined chain of binders. The payloads may remain lazy.
 - `alphaEquiv` follows outer binders when comparing types in nested telescopes. It used to reject a consistent renaming of `λ(A₀ : U). λ(x₂ : A₀). x₂` to `λ(A₁ : U). λ(x₂ : A₁). x₂`. It could also accept different types if the names in them had the same integer.
 - `supportOf`, and everything built on it, count the names that occur in the payloads of binders. They took the support of a scoped term from its body alone, so `unsinkAST` could restrict a term past a name that only a binder's type uses.
 - `substitute`, `substituteRefreshed` and `rbind` substitute into the payloads of binders. They entered binders with `withRefreshedPattern` (and `withFreshPattern`, `withRefreshedPattern'`), which move a payload along the binders alone, so a payload kept the names the substitution maps: substituting `b` for `a` in `λ(x : a). x` left `a` in the annotation.

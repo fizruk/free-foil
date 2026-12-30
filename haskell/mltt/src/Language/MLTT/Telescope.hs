@@ -104,7 +104,7 @@ discharge loc scope fresh declared ty value
            in case (unsinkAST scopeM ty, unsinkAST scopeM value,
                     traverse (\p -> (,) (paramLabel p) <$> unsinkAST scopeM (paramType p)) kept) of
                 (Just tyM, Just valueM, Just paramsM) ->
-                  build scope thinned paramsM tyM valueM
+                  snd <$> build scope thinned paramsM tyM valueM
                 -- Unreachable: 'keep' contains the support and is closed, which
                 -- is what 'missing' being empty says.
                 _ -> Left needs
@@ -136,7 +136,8 @@ discharge loc scope fresh declared ty value
     -- Rebuild the abstractions along the thinned chain. Everything has already
     -- been restricted into the thinned scope @m@, so each step only has to take
     -- the parameter type one scope further out, and the evidence for that is
-    -- the remaining chain.
+    -- the remaining chain. Return its evidence with the result to avoid
+    -- traversing every suffix separately.
     build
       :: forall m0 m. (Foil.Distinct m0, Foil.Distinct m)
       => Foil.Scope m0
@@ -144,21 +145,22 @@ discharge loc scope fresh declared ty value
       -> [(Raw.VarIdent, Term' a m)]
       -> Term' a m
       -> Term' a m
-      -> Either [Raw.VarIdent] (Discharged a m0)
+      -> Either [Raw.VarIdent] (Foil.ExtEvidence m0 m, Discharged a m0)
     build scope' binders paramsM tyM valueM = case (binders, paramsM) of
-      (Foil.NameBinderListEmpty, _) -> Right (Discharged tyM valueM [])
+      (Foil.NameBinderListEmpty, _) -> Right (Foil.Ext, Discharged tyM valueM [])
       (Foil.NameBinderListCons binder rest, (name, paramTyM) : ps) ->
-        case (Foil.assertExt binders, Foil.classifyBinder scope' binder) of
-          (_, Foil.Shadows _) -> Left needs
-          (Foil.Ext, Foil.Fresh b) -> Foil.withFreshExt b $ case unsinkAST scope' paramTyM of
-            Nothing -> Left needs
-            Just paramTy -> do
-              inner <- build (Foil.extendScope binder scope') rest ps tyM valueM
-              return Discharged
-                { dischargedType  = Pi loc paramTy (PatternVar loc binder) (dischargedType inner)
-                , dischargedValue = Lam loc (PatternVar loc binder) (dischargedValue inner)
-                , dischargedOver  = name : dischargedOver inner
-                }
+        case Foil.classifyBinder scope' binder of
+          Foil.Shadows _ -> Left needs
+          Foil.Fresh b -> Foil.withFreshExt b $ do
+            result <- build (Foil.extendScope binder scope') rest ps tyM valueM
+            case result of
+              (Foil.Ext, inner) -> case unsinkAST scope' paramTyM of
+                Nothing -> Left needs
+                Just paramTy -> Right (Foil.Ext, Discharged
+                  { dischargedType  = Pi loc paramTy (PatternVar loc binder) (dischargedType inner)
+                  , dischargedValue = Lam loc (PatternVar loc binder) (dischargedValue inner)
+                  , dischargedOver  = name : dischargedOver inner
+                  })
       -- Unreachable: the chain and the parameters were filtered by one set.
       (Foil.NameBinderListCons _ _, []) -> Left needs
 
