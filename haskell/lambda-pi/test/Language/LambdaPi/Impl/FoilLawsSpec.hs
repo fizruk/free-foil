@@ -1,6 +1,7 @@
-{-# LANGUAGE DataKinds  #-}
-{-# LANGUAGE GADTs      #-}
-{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE DataKinds      #-}
+{-# LANGUAGE GADTs          #-}
+{-# LANGUAGE LambdaCase     #-}
+{-# LANGUAGE KindSignatures #-}
 -- | The laws for the λΠ-calculus of "Language.LambdaPi.Impl.Foil", the
 -- plain foil with hand-written instances. Terms are generated and compared
 -- through "Language.LambdaPi.Impl.FreeFoilTH", which has the same
@@ -8,6 +9,7 @@
 module Language.LambdaPi.Impl.FoilLawsSpec (spec) where
 
 import           Test.Hspec
+import           Test.QuickCheck                     (property, (===))
 
 import           Control.Monad.Foil.Laws
 import           Control.Monad.Free.Foil             (AST (..), ScopedAST (..))
@@ -16,7 +18,8 @@ import qualified Language.LambdaPi.Impl.Foil         as F
 import qualified Language.LambdaPi.Impl.FreeFoilTH   as TH
 import           Language.LambdaPi.Impl.LawsSyntax   (genFoilPattern, genFoilPatternPair,
                                                       termSyntax)
-import           Control.Monad.Foil                  (nameId, nameOf)
+import           Control.Monad.Foil                  (S, alignNames, emptyScope, extendScope,
+                                                       nameId, nameOf, sameShape, withFresh)
 import qualified Language.LambdaPi.Syntax.Abs        as Raw
 
 -- | The generated term with the same structure, without locations.
@@ -88,8 +91,25 @@ mirror = Mirror
   , mirrorAlphaEquiv = Just (AlphaEquivOf F.alphaEquiv)
   }
 
+-- Record each pair independently of the correspondence used for comparison.
+newtype Pairs (n :: S) (m :: S) = Pairs [(Int, Int)]
+
 spec :: Spec
 spec = do
+  describe "Align Pattern" $ do
+    it "pairs the binders in the order of both patterns" $ property $ do
+      SomeCtx ctx <- genCtx
+      PatPair xs ys <- genPatternPair ctx
+      let record (Pairs acc) _ x _ y = Pairs ((nameId (nameOf x), nameId (nameOf y)) : acc)
+          ordered (Pairs acc) = reverse acc
+      pure $ fmap ordered (alignNames record (Pairs []) xs ys)
+        === Just (zip (patternNames xs) (patternNames ys))
+    it "distinguishes wildcard positions across different outer scopes" $
+      withFresh emptyScope $ \x ->
+        withFresh (extendScope x emptyScope) $ \y ->
+          sameShape (F.PatternPair (F.PatternVar x) F.PatternWildcard)
+                    (F.PatternPair F.PatternWildcard (F.PatternVar y))
+            `shouldBe` False
   describe "CoSinkable Pattern" $ coSinkableSpec patternNames genPattern extensionByCoercion
   describe "UnifiablePattern Pattern" $
     unifyPatternsSpec patternNames genPatternPair Holds
