@@ -58,6 +58,7 @@ import qualified Data.Map
 import           Data.IntSet hiding (member)
 import qualified Data.IntSet        as IntSet
 import           Data.Kind          (Type)
+import           Data.Maybe         (isJust)
 import qualified Data.Type.Equality as Type
 import           Generics.Kind
 import           Unsafe.Coerce
@@ -1575,6 +1576,84 @@ class AlphaEquiv (e :: S -> Type) where
 instance AlphaEquiv Name where
   alphaEquivUnder = correspond
 
+-- | Traverse two patterns together, following the binding order of
+-- 'CoSinkable' on each side. The two outer scopes may differ.
+-- For example, @(x, _)@ and @(_, y)@ each bind one name, but a traversal
+-- that checks the constructors of pairs rejects them.
+--
+-- @since 0.7.0
+class Align (p :: S -> S -> Type) where
+  -- | The label of a binding position, such as a spelling. Use @()@
+  -- when binders have no labels.
+  --
+  -- @since 0.7.0
+  type Label p :: Type
+
+  -- | Check constructors and any data relevant to shape. Visit each
+  -- pair of scoped fields in its prefix and each pair of binders once,
+  -- in the order of 'nameBinderListOf'. Pass the new state to the
+  -- remaining fields and binders. Stop on a mismatch or a failed check.
+  --
+  -- @since 0.7.0
+  align
+    :: (forall a b. s a b -> Payload p a -> Payload p b -> Maybe (s a b))
+    -> (forall a b i j. s a b -> Label p -> NameBinder a i
+                              -> Label p -> NameBinder b j -> s i j)
+    -> s n m -> p n l -> p m r -> Maybe (s l r)
+
+instance Align NameBinder where
+  type Label NameBinder = ()
+  align _ step c x y = Just (step c () x () y)
+  {-# INLINE align #-}
+
+instance Align NameBinderList where
+  type Label NameBinderList = ()
+  align _ _ c NameBinderListEmpty NameBinderListEmpty = Just c
+  align field step c (NameBinderListCons x xs) (NameBinderListCons y ys) =
+    align field step (step c () x () y) xs ys
+  align _ _ _ _ _ = Nothing
+
+instance Align U2 where
+  type Label U2 = ()
+  align _ _ c U2 U2 = Just c
+
+instance Align V2 where
+  type Label V2 = ()
+  align _ _ _ v = absurd2 v
+
+-- | Traverse two patterns without scoped fields.
+--
+-- @since 0.7.0
+alignNames
+  :: (Align p, Payload p ~ NoPayload)
+  => (forall a b i j. s a b -> Label p -> NameBinder a i
+                            -> Label p -> NameBinder b j -> s i j)
+  -> s n m -> p n l -> p m r -> Maybe (s l r)
+alignNames = align (\_ x _ -> case x of {})
+{-# INLINE alignNames #-}
+
+-- | State for 'sameShape'. Only the success of the traversal matters.
+--
+-- @since 0.7.0
+data Shape (n :: S) (m :: S) = Shape
+
+-- | Do two patterns without scoped fields have matching constructors?
+--
+-- @since 0.7.0
+sameShape :: (Align p, Payload p ~ NoPayload) => p n l -> p m r -> Bool
+sameShape x y = isJust (alignNames (\_ _ _ _ _ -> Shape) Shape x y)
+{-# INLINE sameShape #-}
+
+-- | Pair corresponding binders of two patterns without scoped fields.
+-- Use @matchUnder = matchNames@ to derive comparison from 'Align'.
+--
+-- @since 0.7.0
+matchNames
+  :: (Align p, Payload p ~ NoPayload)
+  => Correspondence n m -> p n l -> p m r -> Maybe (Correspondence l r)
+matchNames = alignNames (\c _ x _ y -> pairBinders c x y)
+{-# INLINE matchNames #-}
+
 -- | Compare the constructors and relevant fields of two patterns.
 -- Compare each field under the correspondence reached before it, then
 -- pair the binders in declaration order. Return the correspondence for
@@ -1604,20 +1683,17 @@ class MatchPattern (p :: S -> S -> Type) where
     | otherwise = Nothing
 
 instance MatchPattern NameBinder where
-  matchUnder c a b = Just (pairBinders c a b)
+  matchUnder = matchNames
   {-# INLINE matchUnder #-}
 
 instance MatchPattern NameBinderList where
-  matchUnder c NameBinderListEmpty NameBinderListEmpty = Just c
-  matchUnder c (NameBinderListCons a as) (NameBinderListCons b bs) =
-    matchUnder (pairBinders c a b) as bs
-  matchUnder _ _ _ = Nothing
+  matchUnder = matchNames
 
 instance MatchPattern U2 where
-  matchUnder c U2 U2 = Just c
+  matchUnder = matchNames
 
 instance MatchPattern V2 where
-  matchUnder _ v = absurd2 v
+  matchUnder = matchNames
 
 -- | Unification of values in patterns.
 -- By default, 'Eq' instance is used, but it may be useful to ignore
