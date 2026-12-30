@@ -30,7 +30,7 @@ import           Data.ZipMatchK             (ZipMatchFoldK, ZipMatchK)
 import           Data.ZipMatchK.TH          (zipMatchFoldKInstance, zipMatchKInstance)
 import           Data.Char                  (toUpper)
 import           Data.List                  (find, intercalate, unzip4, (\\), nub)
-import           Data.Maybe                 (fromMaybe, isJust, catMaybes, listToMaybe, mapMaybe,
+import           Data.Maybe                 (isJust, catMaybes, listToMaybe, mapMaybe,
                                              maybeToList)
 import Data.Map (Map)
 import qualified Data.Map as Map
@@ -436,11 +436,8 @@ isBindingFieldSort = \case
 
 -- | Does this raw payload type mention anything that converts to a
 -- scope-indexed type in the binding type (a term, a scoped term, an
--- identifier, or a nested binding under a type constructor)? Such a payload
--- cannot be rebuilt by the generated t'Control.Monad.Foil.CoSinkable' instance, rebuilding it
--- at another scope being what 'Control.Monad.Foil.transportPayload' exists for. Generation
--- refuses such a payload, matching the GenericK-side refusal for derived
--- patterns.
+-- identifier, or a nested binding under a type constructor)? Such a field
+-- needs an explicit action in 'Control.Monad.Foil.withMappedPattern'.
 mentionsScopeIndexed :: FreeFoilConfig -> Type -> Bool
 mentionsScopeIndexed FreeFoilConfig{..} = go
   where
@@ -508,79 +505,13 @@ mkCoSinkabilityProofClause config (rawConName, rawFieldTypes) = do
   body <- go rename (zip sorts xs) id
   return (Clause [VarP rename, ConP conName [] (map VarP xs), VarP cont] (NormalB body) [])
 
--- | One 'Control.Monad.Foil.withPattern' clause for a generated binding constructor:
---
--- > withPattern withBinder unit_ comp_ scope (Con x1 x2 x3) cont =
--- >   withBinder scope x1 $ \f1 x1' ->
--- >     let scope' = extendScope x1' scope
--- >     in withPattern withBinder unit_ comp_ scope' x2 $ \f2 x2' scope'' ->
--- >          cont (comp_ f1 f2) (Con x1' x2' x3) scope''
---
--- A t'Control.Monad.Foil.NameBinder' field is processed with @withBinder@ directly and
--- extends the ambient scope for the fields to its right; a nested binding
--- field recurses through its own 'Control.Monad.Foil.withPattern', which hands the extended
--- scope to its continuation. Results compose left to right with @comp_@; the
--- final continuation receives the scope after the whole constructor, and a
--- constructor that binds nothing hands @unit_@ and the ambient scope over.
-mkWithPatternClause :: FreeFoilConfig -> (Name, [Type]) -> Q Clause
-mkWithPatternClause config (rawConName, rawFieldTypes) = do
-  let conName = toConName config rawConName
-      sorts = map (bindingFieldSortOf config) rawFieldTypes
-      -- Underscore-prefix the binders the clause will not use, so that the
-      -- generated code triggers no -Wunused-matches in the client module: a
-      -- nested binding field keeps everything alive (its recursive call takes
-      -- unit_ and comp_ along), otherwise usage depends on how many fields
-      -- bind at all.
-      nBinding = length (filter isBindingFieldSort sorts)
-      hasNested = FieldPattern `elem` sorts
-      usedIf b n = if b then n else '_' : n
-  withBinder <- newName (usedIf (nBinding > 0) "withBinder")
-  unit_ <- newName (usedIf (nBinding == 0 || hasNested) "unit_")
-  comp_ <- newName (usedIf (nBinding >= 2 || hasNested) "comp_")
-  scope <- newName "scope"
-  cont <- newName "cont"
-  xs <- mapM (\i -> newName ("x" <> show i)) [1 .. length sorts]
-  -- acc is the composition of the binder results so far (Nothing before the
-  -- first one), composed left to right as each field is passed; fields
-  -- collects the rebuilt constructor arguments in order (as a difference
-  -- list, since each step appends on the right).
-  let go scopeCur acc [] fields =
-        return (VarE cont `AppE` fromMaybe (VarE unit_) acc
-                  `AppE` foldl AppE (ConE conName) (fields [])
-                  `AppE` VarE scopeCur)
-      go scopeCur acc ((FieldPayload, x) : rest) fields =
-        go scopeCur acc rest (fields . (VarE x :))
-      go scopeCur acc ((sort, x) : rest) fields = do
-        x' <- newName (nameBase x <> "'")
-        f <- newName "f"
-        scopeNext <- newName "scope'"
-        let acc' = case acc of
-              Nothing -> VarE f
-              Just a  -> VarE comp_ `AppE` a `AppE` VarE f
-        body <- go scopeNext (Just acc') rest (fields . (VarE x' :))
-        return $ case sort of
-          FieldBinder ->
-            VarE withBinder `AppE` VarE scopeCur `AppE` VarE x
-              `AppE` LamE [VarP f, VarP x']
-                  (LetE [ValD (VarP scopeNext)
-                           (NormalB (VarE 'Foil.extendScope `AppE` VarE x' `AppE` VarE scopeCur)) []]
-                     body)
-          _ ->
-            VarE 'Foil.withPattern `AppE` VarE withBinder `AppE` VarE unit_
-              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` namesOnly x
-              `AppE` LamE [VarP f, VarP x', VarP scopeNext] body
-  body <- go scope Nothing (zip sorts xs) id
-  return (Clause
-    [VarP withBinder, VarP unit_, VarP comp_, VarP scope, ConP conName [] (map VarP xs), VarP cont]
-    (NormalB body) [])
-
 -- | One 'Control.Monad.Foil.nameBinderListOf' clause for a generated binding constructor:
 --
 -- > nameBinderListOf (Con x1 x2 _) =
 -- >   concatNameBinderLists (nameBinderListOf x1) (nameBinderListOf x2)
 --
 -- The binder and nested-pattern fields are listed left to right, in the order
--- in which the 'Control.Monad.Foil.withPattern' clause of 'mkWithPatternClause' visits them,
+-- in which 'Control.Monad.Foil.withMappedPattern' visits them,
 -- and payload fields are skipped. A constructor that binds nothing lists no
 -- binders.
 mkNameBinderListOfClause :: FreeFoilConfig -> (Name, [Type]) -> Q Clause
@@ -1075,8 +1006,7 @@ mkFreeFoilWith FreeFoilOptions{..} config@FreeFoilConfig{..} = checkSignatureIns
     -- representation traversal, which costs a measurable constant per binder
     -- at runtime (see issue #82); the concrete instance removes it, and a
     -- client no longer declares (or hand-writes) the instance itself. The
-    -- instance lists its binders directly in 'Control.Monad.Foil.nameBinderListOf', since
-    -- the default would go through the recursive 'Control.Monad.Foil.withPattern'.
+    -- instance lists its binders directly in 'Control.Monad.Foil.nameBinderListOf'.
     mkPatternCoSinkable FreeFoilTermConfig{..} = do
       (tvars, cons) <- reifyDataOrNewtype rawBindingName
       let bindingName = toFreeFoilName config rawBindingName
@@ -1089,20 +1019,18 @@ mkFreeFoilWith FreeFoilOptions{..} config@FreeFoilConfig{..} = checkSignatureIns
               [ "mkFreeFoil: cannot generate a CoSinkable instance for " <> show bindingName
               , "  constructor " <> show conName <> " has a payload of raw type " <> pprint fieldType
               , "  which becomes scope-indexed; write the instance by hand"
-              , "  (transportPayload is the sanctioned way to rebuild such a field)"
+              , "  (implement withMappedPattern and foldrPattern for this field)"
               ]
             _ -> return ()
       coSinkClauses <- mapM (mkCoSinkabilityProofClause config) flatCons
       mappedClauses <- forM flatCons $ \(con, fields) ->
         mappedPatternClause (toConName config con) (map (isBindingFieldSort . bindingFieldSortOf config) fields)
-      withPatClauses <- mapM (mkWithPatternClause config) flatCons
       listClauses <- mapM (mkNameBinderListOfClause config) flatCons
       return
         [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) bindingT)
             [ noPayloadEquation bindingT
             , FunD 'Foil.coSinkabilityProof coSinkClauses
             , FunD 'Foil.withMappedPattern mappedClauses
-            , FunD 'Foil.withPattern withPatClauses
             , FunD 'Foil.nameBinderListOf listClauses
             ]
         ]

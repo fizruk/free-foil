@@ -109,17 +109,16 @@ instance CoSinkable Pattern where
           coSinkabilityProof rename' r $ \rename'' r' ->
             cont rename'' (PatternPair l' r')
 
-  withPattern withNameBinder id' combine scope pattern cont =
+  withMappedPattern refresh extend weaken field scope env pattern cont =
     case pattern of
-      PatternWildcard -> cont id' PatternWildcard scope
-      PatternVar x    -> withNameBinder scope x $ \f x' ->
-        cont f (PatternVar x') (extendScope x' scope)
-      PatternPair l r -> withPattern withNameBinder id' combine scope l $ \fl l' scope' ->
-        withPattern withNameBinder id' combine scope' r $ \fr r' scope'' ->
-              cont (combine fl fr) (PatternPair l' r') scope''
+      PatternWildcard -> cont env PatternWildcard scope
+      PatternVar x -> refresh scope x $ \x' ->
+        cont (extend env x x') (PatternVar x') (extendScope x' scope)
+      PatternPair l r ->
+        withMappedPattern refresh extend weaken field scope env l $ \env' l' scope' ->
+          withMappedPattern refresh extend weaken field scope' env' r $ \env'' r' scope'' ->
+            cont env'' (PatternPair l' r') scope''
 
-  -- The binders from left to right, in the order of 'withPattern', each put in
-  -- front of the binders after it. The default would go through 'withPattern'.
   nameBinderListOf pattern = go pattern NameBinderListEmpty
     where
       go :: Pattern x y -> NameBinderList y z -> NameBinderList x z

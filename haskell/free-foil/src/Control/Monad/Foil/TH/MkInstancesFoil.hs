@@ -108,7 +108,6 @@ mkCoSinkableFoilPattern nameT patternT = do
         [ noPayloadEquation pat
         , FunD 'Foil.coSinkabilityProof (map clausePattern patternCons)
         , FunD 'Foil.withMappedPattern mappedClauses
-        , FunD 'Foil.withPattern (map clauseWithPattern patternCons)
         , FunD 'Foil.nameBinderListOf (map clauseNameBinderListOf patternCons) ]
     ]
 
@@ -150,7 +149,7 @@ mkCoSinkableFoilPattern nameT patternT = do
             xi = mkName ("x" ++ show i)
 
     -- The binders of the binding fields, in order, without going through
-    -- 'Control.Monad.Foil.withPattern'.
+    -- 'Control.Monad.Foil.withMappedPattern'.
     clauseNameBinderListOf :: Con -> Clause
     clauseNameBinderListOf (NormalC conName params) =
       Clause [ConP foilConName [] conParamPatterns] (NormalB body) []
@@ -169,44 +168,6 @@ mkCoSinkableFoilPattern nameT patternT = do
           [] -> ConE 'Foil.NameBinderListEmpty
           _  -> foldr1 (\l r -> foldl AppE (VarE 'Foil.concatNameBinderLists) [l, r]) binding
     clauseNameBinderListOf _ = error "Only normal constructors are supported here"
-
-    clauseWithPattern :: Con -> Clause
-    clauseWithPattern RecC{} = error "Record constructors (RecC) are not supported yet!"
-    clauseWithPattern InfixC{} = error "Infix constructors (InfixC) are not supported yet!"
-    clauseWithPattern ForallC{} = error "Existential constructors (ForallC) are not supported yet!"
-    clauseWithPattern GadtC{} = error "GADT constructors (GadtC) are not supported yet!"
-    clauseWithPattern RecGadtC{} = error "Record GADT constructors (RecGadtC) are not supported yet!"
-    clauseWithPattern (NormalC conName params) =
-      Clause
-        [VarP withNameBinder, VarP id', VarP comp, VarP scope, ConP foilConName [] conParamPatterns, VarP cont]
-        (NormalB (go 1 scope (VarE id') (ConE foilConName) params))
-        []
-      where
-        foilConName = mkName ("Foil" ++ nameBase conName)
-        withNameBinder = mkName "_withNameBinder"
-        id' = mkName "id'"
-        comp = mkName "_comp"
-        scope = mkName "_scope"
-        cont = mkName "cont"
-        conParamPatterns = zipWith mkConParamPattern params [1..]
-        mkConParamPattern _ i = VarP (mkName ("x" ++ show i))
-
-        go _i scope' rename' p [] = AppE (AppE (AppE (VarE cont) rename') p) (VarE scope')
-        go i scope' rename' p ((_bang, PeelConT tyName _tyParams) : conParams)
-          | tyName == nameT || tyName == patternT =
-              AppE
-                (foldl AppE (VarE 'Foil.withPattern) [VarE withNameBinder, VarE id', VarE comp, VarE scope', namesOnly xi])
-                (LamE [VarP renamei, VarP xi', VarP scopei]
-                  (go (i + 1) scopei (foldl AppE (VarE comp) [rename', VarE renamei]) (AppE p (VarE xi')) conParams))
-          where
-            xi = mkName ("x" ++ show i)
-            xi' = mkName ("x" ++ show i ++ "'")
-            renamei = mkName ("f" ++ show i)
-            scopei = mkName ("scope" ++ show i)
-        go i scope' rename' p (_ : conPatterns) =
-          go (i + 1) scope' rename' (AppE p (VarE xi)) conPatterns
-          where
-            xi = mkName ("x" ++ show i)
 
 -- | Generate the t'Control.Monad.Foil.CoSinkable' instance of a scope-safe pattern type.
 -- 'mkCoSinkableFoilPattern' takes the raw pattern type instead.
@@ -237,19 +198,17 @@ deriveCoSinkable patternT = do
       fields <- concat <$> mapM (patternConFields patternT) cons
       coSinkClauses <- mapM patternCoSinkabilityProofClause fields
       mappedClauses <- mapM (\(con, sorts) -> mappedPatternClause con (map isBindingField sorts)) fields
-      withPatClauses <- mapM patternWithPatternClause fields
       listClauses <- mapM patternNameBinderListOfClause fields
-      -- A pattern that nests itself has a recursive 'Control.Monad.Foil.withPattern', which
+      -- A pattern that nests itself has a recursive 'Control.Monad.Foil.withMappedPattern', which
       -- cannot inline.
       let recursive = or [ h == ConT patternT | (_, sorts) <- fields, PatternNested h <- sorts ]
-          inline = [ PragmaD (InlineP 'Foil.withPattern Inline FunLike AllPhases) | not recursive ]
+          inline = [ PragmaD (InlineP 'Foil.withMappedPattern Inline FunLike AllPhases) | not recursive ]
           pat = PeelConT patternT (map VarT (take (length params - 2) params))
       return
         [ InstanceD Nothing [] (AppT (ConT ''Foil.CoSinkable) pat)
             ([ noPayloadEquation pat
              , FunD 'Foil.coSinkabilityProof coSinkClauses
              , FunD 'Foil.withMappedPattern mappedClauses
-             , FunD 'Foil.withPattern withPatClauses
              , FunD 'Foil.nameBinderListOf listClauses
              ] ++ inline)
         ]
@@ -291,7 +250,7 @@ patternConFields patternT = go []
              | not mentions  -> return PatternPayload
              | otherwise -> fail ("deriveCoSinkable: a field of type " ++ pprint type_
                  ++ " in " ++ show patternT ++ " mentions a scope; write the instance by hand"
-                 ++ " (transportPayload is the sanctioned way to rebuild such a field)")
+                 ++ " (implement withMappedPattern and foldrPattern for this field)")
 
 -- | A type split into its head and arguments, without parentheses and kind
 -- signatures.
@@ -334,51 +293,6 @@ patternCoSinkabilityProofClause (conName, sorts) = do
                   `AppE` LamE [VarP renameNext, VarP x'] body)
   body <- go rename (zip sorts xs) id
   return (Clause [VarP rename, ConP conName [] (map VarP xs), VarP cont] (NormalB body) [])
-
--- | One 'Control.Monad.Foil.withPattern' clause, in the form of
--- 'Control.Monad.Free.Foil.TH.MkFreeFoil.mkFreeFoil': a binder field goes
--- through @withBinder@ and extends the scope for the fields to its right, a
--- nested pattern through its own 'Control.Monad.Foil.withPattern', and the results compose
--- left to right.
-patternWithPatternClause :: (Name, [PatternField]) -> Q Clause
-patternWithPatternClause (conName, sorts) = do
-  let nBinding = length (filter isBindingField sorts)
-      hasNested = any (\case PatternNested _ -> True; _ -> False) sorts
-      usedIf b n = if b then n else '_' : n
-  withBinder <- newName (usedIf (nBinding > 0) "withBinder")
-  unit_ <- newName (usedIf (nBinding == 0 || hasNested) "unit_")
-  comp_ <- newName (usedIf (nBinding >= 2 || hasNested) "comp_")
-  scope <- newName "scope"
-  cont <- newName "cont"
-  xs <- mapM (\i -> newName ("x" ++ show i)) [1 .. length sorts]
-  let go scopeCur acc [] fields =
-        return (VarE cont `AppE` maybe (VarE unit_) id acc
-                  `AppE` foldl AppE (ConE conName) (fields [])
-                  `AppE` VarE scopeCur)
-      go scopeCur acc ((PatternPayload, x) : rest) fields = go scopeCur acc rest (fields . (VarE x :))
-      go scopeCur acc ((sort_, x) : rest) fields = do
-        x' <- newName (nameBase x ++ "'")
-        f <- newName "f"
-        scopeNext <- newName "scope'"
-        let acc' = case acc of
-              Nothing -> VarE f
-              Just a  -> VarE comp_ `AppE` a `AppE` VarE f
-        body <- go scopeNext (Just acc') rest (fields . (VarE x' :))
-        return $ case sort_ of
-          PatternBinder ->
-            VarE withBinder `AppE` VarE scopeCur `AppE` VarE x
-              `AppE` LamE [VarP f, VarP x']
-                  (LetE [ValD (VarP scopeNext)
-                           (NormalB (VarE 'Foil.extendScope `AppE` VarE x' `AppE` VarE scopeCur)) []]
-                     body)
-          _ ->
-            VarE 'Foil.withPattern `AppE` VarE withBinder `AppE` VarE unit_
-              `AppE` VarE comp_ `AppE` VarE scopeCur `AppE` namesOnly x
-              `AppE` LamE [VarP f, VarP x', VarP scopeNext] body
-  body <- go scope Nothing (zip sorts xs) id
-  return (Clause
-    [VarP withBinder, VarP unit_, VarP comp_, VarP scope, ConP conName [] (map VarP xs), VarP cont]
-    (NormalB body) [])
 
 -- | One 'Control.Monad.Foil.nameBinderListOf' clause: the binding fields, left to right.
 patternNameBinderListOfClause :: (Name, [PatternField]) -> Q Clause

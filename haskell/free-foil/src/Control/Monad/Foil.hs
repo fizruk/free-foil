@@ -110,6 +110,7 @@ module Control.Monad.Foil (
   -- ** Transporting a pattern's payloads
   PatternTransport,
   verbatimTransport,
+  renamingTransport,
   transportUnderBinder,
   transportPayload,
   transportName,

@@ -11,6 +11,7 @@ module Control.Monad.Foil.PatternTransportSpec (spec) where
 import           Test.Hspec
 
 import qualified Control.Monad.Foil as Foil
+import           Control.Monad.Foil.Example (Expr (..))
 
 -- | A chain of binders, each carrying a name in the scope before it.
 data Chain (n :: Foil.S) (l :: Foil.S) where
@@ -102,6 +103,18 @@ spec = do
               transport = Foil.renamingTransport (const (Foil.nameOf b))
           in refreshChain target transport chain $ \out ->
             (binders out, payloads out) `shouldBe` ([1, 2], [7, 1])
+
+    it "avoids capture when the image of a free name occurs as a binder" $
+      Foil.withFresh Foil.emptyScope $ \a ->
+        Foil.withFresh (Foil.extendScope a Foil.emptyScope) $ \x ->
+          Foil.withFreshIn (Foil.NameRange 1 1) Foil.emptyScope $ \b ->
+            let term = LamE x (VarE (Foil.sink (Foil.nameOf a)))
+                target = Foil.extendScope b Foil.emptyScope
+                transport = Foil.renamingTransport (const (Foil.nameOf b))
+            in case Foil.transportPayload target transport term of
+              LamE y (VarE v) ->
+                (Foil.nameId (Foil.nameOf y), Foil.nameId v) `shouldBe` (2, 1)
+              _ -> expectationFailure "expected an abstraction over a variable"
 
   describe "the traversals that never refresh" $
     it "see the binders without walking the payloads" $
