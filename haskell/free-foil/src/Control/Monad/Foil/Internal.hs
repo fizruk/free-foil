@@ -466,15 +466,22 @@ checkFreshPattern scope p = fst <$> checkFreshPatternScope scope p
 -- @since 0.7.0
 checkFreshPatternScope
   :: CoSinkable p => Scope n -> p n l -> Maybe (FreshPattern p n l, Scope l)
-checkFreshPatternScope scope p = do
+checkFreshPatternScope = checkFreshPatternScopeBy (const True)
+
+-- | Require each fresh binder to have an admissible id as well.
+--
+-- @since 0.7.0
+checkFreshPatternScopeBy
+  :: CoSinkable p => (Id -> Bool) -> Scope n -> p n l -> Maybe (FreshPattern p n l, Scope l)
+checkFreshPatternScopeBy allowed scope p = do
   inner <- go scope (nameBinderListOf p)
   pure (UnsafeFreshPattern p, inner)
   where
     go :: Scope i -> NameBinderList i j -> Maybe (Scope j)
     go s NameBinderListEmpty = Just s
-    go s (NameBinderListCons b bs) = case classifyBinder s b of
-      Shadows _ -> Nothing
-      Fresh _ -> go (extendScope b s) bs
+    go s (NameBinderListCons b bs)
+      | allowed (nameId (nameOf b)), Fresh _ <- classifyBinder s b = go (extendScope b s) bs
+      | otherwise = Nothing
 
 -- | Starting from a distinct scope, each fresh step preserves distinctness.
 --
@@ -597,12 +604,31 @@ withCommonPatternBy
   -> (forall m. DExt n m => FreshPattern p n m -> Scope m
       -> Substitution Name l m -> Substitution Name r m -> a)
   -> Maybe a
-withCommonPatternBy check rename scope left right k = do
+withCommonPatternBy check rename =
+  withCommonPatternUsing (const True) check $ \s p -> withOpenedPattern s identitySubst rename p
+{-# INLINE withCommonPatternBy #-}
+
+-- | Compare the fields first. Reuse the left pattern when all binders
+-- are fresh and admissible. Otherwise let the caller rebuild it.
+--
+-- @since 0.7.0
+withCommonPatternUsing
+  :: forall p n l r a. (Distinct n, CoSinkable p, Align p)
+  => (Id -> Bool)
+  -> (forall i j. Correspondence i j -> Payload p i -> Payload p j -> Bool)
+  -> (Scope n -> p n l
+      -> (forall m. DExt n m => FreshPattern p n m -> Scope m -> Substitution Name l m -> Maybe a)
+      -> Maybe a)
+  -> Scope n -> p n l -> p n r
+  -> (forall m. DExt n m => FreshPattern p n m -> Scope m
+      -> Substitution Name l m -> Substitution Name r m -> a)
+  -> Maybe a
+withCommonPatternUsing allowed check rebuild scope left right k = do
   _ <- matchBy check identity left right
-  case checkFreshPatternScope scope left of
+  case checkFreshPatternScopeBy allowed scope left of
     Just (fresh, inner) -> withFreshPatternExt fresh $
       finish fresh inner identitySubst
-    Nothing -> withOpenedPattern scope identitySubst rename left finish
+    Nothing -> rebuild scope left finish
   where
     finish :: DExt n m => FreshPattern p n m -> Scope m -> Substitution Name l m -> Maybe a
     finish fresh inner env = do
@@ -618,7 +644,7 @@ withCommonPatternBy check rename scope left right k = do
     assign s NameBinderListEmpty [] = Just s
     assign s (NameBinderListCons b bs) (x:xs) = assign (addRename s b x) bs xs
     assign _ _ _ = Nothing
-{-# INLINE withCommonPatternBy #-}
+{-# INLINE withCommonPatternUsing #-}
 
 -- | Rename a given pattern into a fresh version of it to extend a given scope.
 --

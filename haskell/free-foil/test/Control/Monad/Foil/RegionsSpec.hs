@@ -121,3 +121,44 @@ spec = do
           R.withOpenedLocalPattern emptyScope (identitySubst :: Substitution Name VoidS VoidS)
             (\_ _ _ -> error "mapped field") tel (\_ _ _ -> error "entered body")
             `shouldBe` (Nothing :: Maybe ())
+
+  describe "opening two local patterns" $ do
+    it "renames both bodies by position when the first left id is negative" $
+      withFresh emptyScope $ \a ->
+        let scope = extendScope a emptyScope
+        in withFreshIn (NameRange (-3) (-3)) scope $ \x ->
+          withFresh (extendScope x scope) $ \y ->
+          withFreshIn (NameRange 7 7) scope $ \u ->
+          withFresh (extendScope u scope) $ \v -> do
+            let xs = TelescopeCons "A" (nameOf a) x (TelescopeCons "x" (nameOf x) y TelescopeEmpty)
+                ys ty = TelescopeCons "B" (nameOf a) u (TelescopeCons "y" ty v TelescopeEmpty)
+            R.withCommonLocalPatternBy correspond (\_ -> lookupSubst) scope xs (ys (nameOf u))
+              (\fresh _ left right -> case patternOf fresh of
+                TelescopeCons _ ty b (TelescopeCons _ dep c TelescopeEmpty) ->
+                  [nameId ty, nameId (nameOf b), nameId dep, nameId (nameOf c),
+                   nameId (lookupSubst left (nameOf y)), nameId (lookupSubst right (sink (nameOf u)))]
+                _ -> error "expected two declarations")
+              `shouldBe` (Just [0,1,1,2,2,1] :: Maybe [Id])
+            R.withCommonLocalPatternBy correspond (\_ _ _ -> error "renamed unequal fields")
+              scope xs (ys (sink (nameOf a))) (\_ _ _ _ -> error "entered body")
+              `shouldBe` (Nothing :: Maybe ())
+
+    it "keeps fresh local fields without calling the renamer" $
+      withFresh emptyScope $ \a ->
+        let scope = extendScope a emptyScope
+        in withFresh scope $ \x ->
+          let xs = TelescopeCons () (nameOf a) x TelescopeEmpty
+          in R.withCommonLocalPatternBy correspond (\_ _ _ -> error "rebuilt a fresh field")
+               scope xs xs (\fresh _ l r -> case patternOf fresh of
+                 TelescopeCons _ ty _ _ -> (nameId ty, nullSubstEntries l, nullSubstEntries r)
+                 _ -> error "expected a declaration")
+               `shouldBe` (Just (0,True,True) :: Maybe (Id,Bool,Bool))
+
+    it "fails on unequal lengths and on exhaustion during rebuilding" $
+      withFreshIn (NameRange maxBound maxBound) emptyScope $ \x ->
+        withFreshIn (NameRange (-1) (-1)) (extendScope x emptyScope) $ \y -> do
+          let pair = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+          R.withCommonLocalNames emptyScope pair NameBinderListEmpty (\_ _ _ _ -> error "length")
+            `shouldBe` (Nothing :: Maybe ())
+          R.withCommonLocalNames emptyScope pair pair (\_ _ _ _ -> error "exhaustion")
+            `shouldBe` (Nothing :: Maybe ())
