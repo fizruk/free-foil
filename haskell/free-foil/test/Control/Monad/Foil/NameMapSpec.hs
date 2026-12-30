@@ -1,13 +1,21 @@
-{-# LANGUAGE DataKinds #-}
-{-# LANGUAGE GADTs     #-}
+{-# LANGUAGE DataKinds       #-}
+{-# LANGUAGE GADTs           #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | Helpers for 'Foil.NameMap' and 'Foil.NameBinderList'.
 module Control.Monad.Foil.NameMapSpec (spec) where
 
-import           Data.Foldable      (toList)
+import           Data.Foldable                  (toList)
 import           Test.Hspec
 
-import qualified Control.Monad.Foil as Foil
+import qualified Control.Monad.Foil              as Foil
+import           Control.Monad.Free.Foil         (AST (Var))
+import           Control.Monad.Free.Foil.Example (Expr, pattern LamE)
+
+-- Weaken a closed identity in Nikolai Kudasov's λ-calculus example.
+-- Its binder keeps id 0, even in a scope that already contains id 0.
+identity :: Expr Foil.VoidS
+identity = Foil.withFresh Foil.emptyScope $ \x -> LamE x (Var (Foil.nameOf x))
 
 -- | The raw names bound by a list of binders, outermost first.
 binderIds :: Foil.NameBinderList n l -> [Int]
@@ -35,6 +43,43 @@ spec = do
       Foil.withFreshBinder Foil.emptyScope $ \binder ->
         let nameMap = Foil.addNameBinder binder 'x' Foil.emptyNameMap
          in toList (Foil.popNameBinder binder nameMap) `shouldBe` ""
+
+  describe "classifyBinder" $ do
+    it "keeps the outer map when the weakened identity shadows its variable" $
+      Foil.withFreshBinder Foil.emptyScope $ \a -> Foil.withFreshExt a $
+        let outer = Foil.addNameBinder a 'a' Foil.emptyNameMap
+            scope = Foil.extendScope (Foil.binderOf a) Foil.emptyScope
+        in case Foil.sink identity of
+          LamE b (Var x) -> case Foil.classifyBinder scope b of
+            Foil.Fresh _ -> expectationFailure "expected the binder to shadow a"
+            Foil.Shadows h -> do
+              let inner = Foil.shadowNameBinder h 'x' outer
+              Foil.lookupName x inner `shouldBe` 'x'
+              toList inner `shouldBe` toList (Foil.insertNameBinder b 'x' outer)
+              toList inner `shouldBe` "x"
+              Foil.lookupName (Foil.shadowedName h) outer `shouldBe` 'a'
+          _ -> expectationFailure "expected the identity"
+
+    it "can pop a fresh binder after two shadowing steps" $
+      Foil.withFresh Foil.emptyScope $ \a ->
+        let outer = Foil.insertNameBinder a 'a' Foil.emptyNameMap
+            nested :: Expr Foil.VoidS
+            nested = Foil.withFresh Foil.emptyScope $ \b -> LamE b (Foil.sink identity)
+        in case Foil.sink nested of
+          LamE b (LamE c (Var x)) ->
+            let middle = Foil.insertNameBinder b 'b' outer
+            in case Foil.classifyBinder (Foil.nameMapToScope middle) c of
+              Foil.Fresh _ -> expectationFailure "expected the binder to shadow b"
+              Foil.Shadows h -> do
+                Foil.lookupName (Foil.shadowedName h) middle `shouldBe` 'b'
+                let inner = Foil.shadowNameBinder h 'x' middle
+                    both = Foil.NameBinderListCons b (Foil.NameBinderListCons c Foil.NameBinderListEmpty)
+                Foil.lookupName x (Foil.addNameBinderList both "bx" outer) `shouldBe` 'x'
+                Foil.withFreshBinder (Foil.nameMapToScope inner) $ \y -> do
+                  let extended = Foil.addNameBinder y 'y' inner
+                  toList extended `shouldBe` "xy"
+                  Foil.lookupName x (Foil.popNameBinder y extended) `shouldBe` 'x'
+          _ -> expectationFailure "expected two lambdas"
 
   describe "snocNameBinderList" $
     it "adds a binder to the innermost position" $
