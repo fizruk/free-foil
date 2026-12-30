@@ -172,16 +172,15 @@ alterOneHole onScoped onTerm node = concat
 -- variable, replaced by another name in scope at that point. Most of them
 -- are not α-equivalent to the original.
 mutations
-  :: forall binder sig n. (Bitraversable sig, CoSinkable binder, Distinct n)
-  => [Name n] -> AST binder sig n -> [AST binder sig n]
-mutations names = \case
-  Var x -> [ Var y | y <- names, y /= x ]
-  Node node -> map Node (alterOneHole scoped (mutations names) node)
+  :: forall binder sig n. (Bitraversable sig, CoSinkable binder)
+  => Scope n -> AST binder sig n -> [AST binder sig n]
+mutations scope = \case
+  Var x -> [ Var y | y <- nameSetToList (scopeToNameSet scope), y /= x ]
+  Node node -> map Node (alterOneHole scoped (mutations scope) node)
   where
     scoped :: ScopedAST binder sig n -> [ScopedAST binder sig n]
-    scoped (ScopedAST pat body) = case (assertDistinct pat, assertExt pat) of
-      (Distinct, Ext) ->
-        [ ScopedAST pat body' | body' <- mutations (sink1 names ++ namesOfPattern pat) body ]
+    scoped (ScopedAST pat body) =
+      [ ScopedAST pat body' | body' <- mutations (extendScopePattern pat scope) body ]
 
 -- | Whether some binder of the term binds a name that is already in scope
 -- at that point, given the raw names of the scope of the term. Such binders
@@ -666,7 +665,7 @@ genPairCase sg = do
     t <- sized (genAST sg n . min 30)
     let t' = refreshAST scope t
     mutate <- arbitrary
-    t'' <- case mutations (ctxNames n) t' of
+    t'' <- case mutations scope t' of
       ts@(_ : _) | mutate -> elements ts
       _                   -> pure t'
     pure (PairCase n t t'')

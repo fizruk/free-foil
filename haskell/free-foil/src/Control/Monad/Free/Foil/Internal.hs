@@ -530,12 +530,14 @@ alphaEquivLoops = AlphaEquivLoops go under
 -- | /Unsafe/ equality check for two terms. Names are compared by their raw
 -- identifiers, and patterns by 'Control.Monad.Foil.Internal.unsafeEqPattern', which uses the
 -- binder-only 'Control.Monad.Foil.unifyPatterns'. Thus α-equivalent terms whose binders
--- differ compare unequal, so normalize both sides with 'refreshAST' first.
+-- differ compare unequal. A stored @λx₀. x₀@ and its refreshed form
+-- @λx₁. x₁@ compare unequal even when the first binder shadows a name.
+-- Use 'alphaEquiv' to compare up to renaming.
 --
 -- @since 0.0.3
 {-# INLINE unsafeEqAST #-}
 unsafeEqAST
-  :: (ZipMatchK sig, Foil.UnifiablePattern binder, Foil.Distinct n, Foil.Distinct l)
+  :: (ZipMatchK sig, Foil.UnifiablePattern binder)
   => AST binder sig n
   -> AST binder sig l
   -> Bool
@@ -546,7 +548,7 @@ unsafeEqAST = eqAST unsafeEqLoops
 -- @since 0.0.3
 {-# INLINE unsafeEqScopedAST #-}
 unsafeEqScopedAST
-  :: (ZipMatchK sig, Foil.UnifiablePattern binder, Foil.Distinct n, Foil.Distinct l)
+  :: (ZipMatchK sig, Foil.UnifiablePattern binder)
   => ScopedAST binder sig n
   -> ScopedAST binder sig l
   -> Bool
@@ -557,8 +559,8 @@ unsafeEqScopedAST = eqScopedAST unsafeEqLoops
 --
 -- @since 0.6.1
 data EqLoops binder sig = EqLoops
-  { eqAST       :: forall n l. (Foil.Distinct n, Foil.Distinct l) => AST binder sig n -> AST binder sig l -> Bool
-  , eqScopedAST :: forall n l. (Foil.Distinct n, Foil.Distinct l) => ScopedAST binder sig n -> ScopedAST binder sig l -> Bool
+  { eqAST       :: forall n l. AST binder sig n -> AST binder sig l -> Bool
+  , eqScopedAST :: forall n l. ScopedAST binder sig n -> ScopedAST binder sig l -> Bool
   }
 
 -- | The loops behind 'unsafeEqAST' and 'unsafeEqScopedAST', local for the
@@ -571,7 +573,7 @@ unsafeEqLoops
   => EqLoops binder sig
 unsafeEqLoops = EqLoops goAST goScoped
   where
-    goAST :: forall n l. (Foil.Distinct n, Foil.Distinct l) => AST binder sig n -> AST binder sig l -> Bool
+    goAST :: forall n l. AST binder sig n -> AST binder sig l -> Bool
     goAST (Var x) (Var y) = Foil.nameId x == Foil.nameId y
     goAST (Node t1) (Node t2) =
       case zipMatchWith2 (unit . goScoped) (unit . goAST) t1 t2 of
@@ -579,12 +581,9 @@ unsafeEqLoops = EqLoops goAST goScoped
         Just _  -> True
     goAST _ _ = False
 
-    goScoped :: forall n l. (Foil.Distinct n, Foil.Distinct l) => ScopedAST binder sig n -> ScopedAST binder sig l -> Bool
-    goScoped (ScopedAST binder1 body1) (ScopedAST binder2 body2) = and
-      [ Foil.unsafeEqPattern binder1 binder2
-      , case (Foil.assertDistinct binder1, Foil.assertDistinct binder2) of
-          (Foil.Distinct, Foil.Distinct) -> body1 `goAST` body2
-      ]
+    goScoped :: forall n l. ScopedAST binder sig n -> ScopedAST binder sig l -> Bool
+    goScoped (ScopedAST binder1 body1) (ScopedAST binder2 body2) =
+      Foil.unsafeEqPattern binder1 binder2 && goAST body1 body2
 
     unit f x = if f x then Just () else Nothing
 
@@ -600,7 +599,7 @@ unsafeEqLoops = EqLoops goAST goScoped
 -- @since 0.6.1
 {-# INLINE unsafeEqASTIn #-}
 unsafeEqASTIn
-  :: (ZipMatchK sig, Foil.UnifiablePattern binder, Foil.Distinct n)
+  :: (ZipMatchK sig, Foil.UnifiablePattern binder)
   => Foil.Scope n
   -> AST binder sig n
   -> AST binder sig n
@@ -612,7 +611,7 @@ unsafeEqASTIn = eqASTIn unsafeEqInLoops
 -- @since 0.6.1
 {-# INLINE unsafeEqScopedASTIn #-}
 unsafeEqScopedASTIn
-  :: (ZipMatchK sig, Foil.UnifiablePattern binder, Foil.Distinct n)
+  :: (ZipMatchK sig, Foil.UnifiablePattern binder)
   => Foil.Scope n
   -> ScopedAST binder sig n
   -> ScopedAST binder sig n
@@ -624,8 +623,8 @@ unsafeEqScopedASTIn = eqScopedASTIn unsafeEqInLoops
 --
 -- @since 0.6.1
 data EqInLoops binder sig = EqInLoops
-  { eqASTIn       :: forall n. Foil.Distinct n => Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
-  , eqScopedASTIn :: forall n. Foil.Distinct n => Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
+  { eqASTIn       :: forall n. Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
+  , eqScopedASTIn :: forall n. Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
   }
 
 -- | The loops behind 'unsafeEqASTIn' and 'unsafeEqScopedASTIn', local for
@@ -638,7 +637,7 @@ unsafeEqInLoops
   => EqInLoops binder sig
 unsafeEqInLoops = EqInLoops goAST goScoped
   where
-    goAST :: forall n. Foil.Distinct n => Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
+    goAST :: forall n. Foil.Scope n -> AST binder sig n -> AST binder sig n -> Bool
     goAST _ (Var x) (Var y) = x == y
     goAST scope (Node t1) (Node t2) =
       case zipMatchWith2 (unit . goScoped scope) (unit . goAST scope) t1 t2 of
@@ -646,11 +645,10 @@ unsafeEqInLoops = EqInLoops goAST goScoped
         Just _  -> True
     goAST _ _ _ = False
 
-    goScoped :: forall n. Foil.Distinct n => Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
+    goScoped :: forall n. Foil.Scope n -> ScopedAST binder sig n -> ScopedAST binder sig n -> Bool
     goScoped scope (ScopedAST binder1 body1) (ScopedAST binder2 body2) =
       case Foil.unifyPatternsIn scope binder1 binder2 of
-        Foil.SameNameBinders{} -> case Foil.assertDistinct binder1 of
-          Foil.Distinct -> goAST (Foil.extendScopePattern binder1 scope) body1 body2
+        Foil.SameNameBinders{} -> goAST (Foil.extendScopePattern binder1 scope) body1 body2
         _ -> False
 
     unit f x = if f x then Just () else Nothing

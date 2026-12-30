@@ -206,8 +206,28 @@ renderShifted k s = go k Foil.emptyScope
     go j scope = Foil.withFresh scope $ \dummy ->
       go (j - 1) (Foil.extendScope dummy scope)
 
+-- Compare stored syntax without assuming a distinct prefix.
+exact :: Foil.Scope n -> Term n -> Term n -> (Bool, Bool)
+exact scope a b = (unsafeEqAST a b, unsafeEqASTIn scope a b)
+
 spec :: Spec
 spec = do
+  describe "exact equality" $ do
+    it "keeps a shadowing binder and distinguishes its fresh variant" $
+      Foil.withFresh Foil.emptyScope $ \a -> do
+        let scope = Foil.extendScope a Foil.emptyScope
+            stored = Foil.sink (plainChain 1)
+            fresh = refreshAST scope stored
+        exact scope stored stored `shouldBe` (True, True)
+        exact scope stored fresh `shouldBe` (False, False)
+        alphaEquiv scope stored fresh `shouldBe` True
+    it "checks the annotation only in the comparison with a scope" $
+      withTwoNames $ \scope a b -> do
+        let x = annId scope a
+            y = annId scope b
+        unsafeEqAST x y `shouldBe` True
+        unsafeEqASTIn scope x y `shouldBe` False
+
   describe "the type of a nested binder" $ do
     let terms = [(nested i j owner, owner) | i <- [0..2], j <- [0..2], i /= j, owner <- [First, Second]]
     it "follows the same binder when the two outer ids are exchanged" $
