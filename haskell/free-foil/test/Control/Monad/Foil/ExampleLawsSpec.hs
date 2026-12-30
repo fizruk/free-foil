@@ -45,6 +45,17 @@ mirror = Mirror
 spec :: Spec
 spec = do
   mirrorSpec mirror (\_ _ -> Holds)
+  it "opens a shadowing lambda and keeps the bound occurrence with it" $
+    Foil.withFresh Foil.emptyScope $ \a ->
+      let scope = Foil.extendScope a Foil.emptyScope
+          ident = FF.lam Foil.emptyScope (\_ x -> Var (Foil.nameOf x))
+          term = Foil.sink ident
+          check (FF.LamE x (Var v)) =
+            (Foil.member (Foil.nameOf x) scope, v == Foil.nameOf x) `shouldBe` (False, True)
+          check _ = expectationFailure "expected the identity"
+      in do
+        check (FF.nf scope term)
+        check (toAST (F.nf scope (fromAST term)))
   it "renames a₀ to a₁ in λx₁. a₀ without capturing it" $
     Foil.withFresh Foil.emptyScope $ \a ->
       Foil.withFresh (Foil.extendScope a Foil.emptyScope) $ \x ->
