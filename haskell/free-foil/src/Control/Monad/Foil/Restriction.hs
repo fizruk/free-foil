@@ -18,6 +18,8 @@ module Control.Monad.Foil.Restriction
   , scopeOf
   ) where
 
+import qualified Data.IntSet as IntSet
+
 import Control.Monad.Foil.Internal
   ( DExt, Name (UnsafeName), NameSet (UnsafeNameSet), S, Scope (UnsafeScope)
   , emptyNameSet, nameId, nameSetInsert, nameSetMember, nameSetSingleton
@@ -127,3 +129,15 @@ restrictToAll s = restrictAll (active s)
 instance Restrictable Name where
   restrictOne = project
   supportOf = nameSetSingleton
+
+-- | A set requires all of its members. Report the difference from the
+-- target in one step and keep the original set on success.
+--
+-- @since 0.7.0
+instance Restrictable NameSet where
+  restrictAll (Target (UnsafeNameSet kept)) (UnsafeNameSet used)
+    | IntSet.null missing = Right (UnsafeNameSet used)
+    | otherwise = Left (UnsafeNameSet missing)
+    where
+      missing = IntSet.difference used kept
+  supportOf = id
