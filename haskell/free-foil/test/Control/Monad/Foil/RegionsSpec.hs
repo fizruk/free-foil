@@ -6,6 +6,7 @@ module Control.Monad.Foil.RegionsSpec (spec) where
 
 import           Control.Monad.Foil
 import qualified Control.Monad.Foil.Regions      as R
+import           Control.Monad.Foil.Telescope    (Telescope (..))
 import           Control.Monad.Free.Foil         (AST (Var), ScopedAST (..))
 import           Control.Monad.Free.Foil.Example (ExprF)
 import           Test.Hspec
@@ -86,3 +87,37 @@ spec = do
         let scope = extendScope a emptyScope
         common scope maxBound 7 `shouldBe` Just (7,7,7,False,True)
         common scope maxBound (-1) `shouldBe` Nothing
+
+  describe "opening local patterns" $ do
+    it "moves a negative binder, the type referring to it, and the next binder" $
+      withFresh emptyScope $ \a ->
+        let scope = extendScope a emptyScope
+        in withFreshIn (NameRange (-3) (-3)) scope $ \x ->
+          withFresh (extendScope x scope) $ \y ->
+            let tel = TelescopeCons "A" (nameOf a) x (TelescopeCons "x" (nameOf x) y TelescopeEmpty)
+            in R.withOpenedLocalPattern scope identitySubst (\_ -> lookupSubst) tel
+                 (\fresh _ env -> case patternOf fresh of
+                   TelescopeCons _ ty b (TelescopeCons _ dep c TelescopeEmpty) ->
+                     [nameId ty, nameId (nameOf b), nameId dep, nameId (nameOf c),
+                      nameId (lookupSubst env (nameOf y))]
+                   _ -> error "expected two declarations")
+                 `shouldBe` (Just [0,1,1,2,2] :: Maybe [Id])
+
+    it "retains an available id below the upper bound" $
+      withFreshIn (NameRange maxBound maxBound) emptyScope $ \a ->
+        withFresh emptyScope $ \x ->
+          R.withOpenedLocalNames (extendScope a emptyScope) x (\fresh _ under ->
+            (nameId (nameOf (patternOf fresh)), nameId (lookupSubst (under voidSubst) (nameOf x))))
+            `shouldBe` Just (0,0)
+
+    it "reports exhaustion after retaining the first binder" $
+      withFreshIn (NameRange maxBound maxBound) emptyScope $ \x ->
+        withFreshIn (NameRange (-1) (-1)) (extendScope x emptyScope) $ \y -> do
+          let pair = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+              tel = TelescopeCons () (error "first type") x
+                      (TelescopeCons () (nameOf x) y TelescopeEmpty)
+          R.withOpenedLocalNames emptyScope pair (\_ _ _ -> error "entered body")
+            `shouldBe` (Nothing :: Maybe ())
+          R.withOpenedLocalPattern emptyScope (identitySubst :: Substitution Name VoidS VoidS)
+            (\_ _ _ -> error "mapped field") tel (\_ _ _ -> error "entered body")
+            `shouldBe` (Nothing :: Maybe ())

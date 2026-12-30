@@ -511,8 +511,26 @@ withOpenedNames
           => Substitution e i o -> Substitution e j l)
       -> r)
   -> r
-withOpenedNames scope p k =
-  withMappedPattern refreshBinder step weaken (\_ _ v -> case v of {})
+withOpenedNames = withOpenedNamesUsing refreshBinder
+{-# INLINE withOpenedNames #-}
+
+-- | Open a pattern of names with a supplied fresh binder allocation
+-- policy. Each choice must be fresh in the scope passed to the policy.
+--
+-- @since 0.7.0
+withOpenedNamesUsing
+  :: (Distinct o, CoSinkable p, Payload p ~ NoPayload)
+  => (forall x y z a. Distinct z => Scope z -> NameBinder x y
+      -> (forall z'. DExt z z' => NameBinder z z' -> a) -> a)
+  -> Scope o -> p i j
+  -> (forall l. DExt o l
+      => FreshPattern p o l -> Scope l
+      -> (forall e. (Sinkable e, InjectName e)
+          => Substitution e i o -> Substitution e j l)
+      -> r)
+  -> r
+withOpenedNamesUsing refresh scope p k =
+  withMappedPattern refresh step weaken (\_ _ v -> case v of {})
     scope (PatternExtension id) p $ \(PatternExtension extend) out inner ->
       k (UnsafeFreshPattern out) inner extend
   where
@@ -521,7 +539,7 @@ withOpenedNames scope p k =
     step (PatternExtension f) x y = PatternExtension (\env -> extendSubstitution (f env) x y)
     weaken :: DExt y y' => PatternExtension a b x y -> PatternExtension a b x y'
     weaken (PatternExtension f) = PatternExtension (sink . f)
-{-# INLINE withOpenedNames #-}
+{-# INLINE withOpenedNamesUsing #-}
 
 -- | Open a pattern with scoped fields under a substitution. For
 -- @(x : a) (y : x)@ the first field needs the image of @a@. The second
