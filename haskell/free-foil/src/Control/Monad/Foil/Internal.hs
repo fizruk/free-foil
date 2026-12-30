@@ -2636,10 +2636,57 @@ nameMapToSubstitution (NameMap m) = (UnsafeSubstitution m)
 nameMapToScope :: NameMap n a -> Scope n
 nameMapToScope (NameMap m) = UnsafeScope (IntMap.keysSet m)
 
+-- | Compute one entry per binder in binding order. For example, to give
+-- each local variable the same initial value, use
+-- @insertNameBindersWith (const initial) pat env@. Insertion leaves the
+-- values unevaluated. A later binder with the same id hides the earlier one.
+--
+-- @since 0.7.0
+{-# INLINABLE insertNameBindersWith #-}
+insertNameBindersWith
+  :: forall p a n l. CoSinkable p
+  => (forall i j. NameBinder i j -> a)
+  -> p n l -> NameMap n a -> NameMap l a
+insertNameBindersWith entry pat = go (nameBinderListOf pat)
+  where
+    go :: NameBinderList i l -> NameMap i a -> NameMap l a
+    go NameBinderListEmpty env = env
+    go (NameBinderListCons b bs) env = go bs (insertNameBinder b (entry b) env)
+
+-- | A list must supply one value per binder occurrence.
+--
+-- @since 0.7.0
+data ArityError
+  = Missing  -- ^ A binder has no corresponding value.
+  | Surplus  -- ^ A value remains after the last binder.
+  deriving (Eq, Show)
+
+-- | Insert exactly one value per binder, in the order of 'nameBinderListOf'.
+-- For @(x₀, y₀)@ we consume two values. Only the second is visible in
+-- the body. The check inspects the list up to the first surplus cell
+-- without forcing any values.
+--
+-- >>> withFresh emptyScope $ \x -> fmap (lookupName (nameOf x)) (insertNameBinders x "ab" emptyNameMap)
+-- Left Surplus
+--
+-- @since 0.7.0
+{-# INLINABLE insertNameBinders #-}
+insertNameBinders
+  :: CoSinkable p => p n l -> [a] -> NameMap n a
+  -> Either ArityError (NameMap l a)
+insertNameBinders pat = go (nameBinderListOf pat)
+  where
+    go :: NameBinderList i j -> [a] -> NameMap i a -> Either ArityError (NameMap j a)
+    go NameBinderListEmpty [] env = Right env
+    go NameBinderListEmpty (_:_) _ = Left Surplus
+    go (NameBinderListCons _ _) [] _ = Left Missing
+    go (NameBinderListCons b bs) (x:xs) env = go bs xs (insertNameBinder b x env)
+
 -- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
--- Note that the input list is expected to have __at least__ the same number of elements
--- as there are binders in the input pattern (generalized binder).
+-- A shortage raises an exception and extra values are ignored.
+-- Use 'insertNameBinders' to check the length, or 'insertNameBindersWith'
+-- to compute a value for each binder.
 --
 -- @since 0.2.0
 {-# INLINABLE addNameBinders #-}
@@ -2648,8 +2695,8 @@ addNameBinders pat = addNameBinderList (nameBinderListOf pat)
 
 -- | Extend a map with multiple mappings (by repeatedly applying 'insertNameBinder').
 --
--- Note that the input list is expected to have __at least__ the same number of elements
--- as there are binders in the input name binder list.
+-- A shortage raises an exception and extra values are ignored.
+-- Use 'insertNameBinders' to check the length.
 --
 -- See also 'addNameBinders' for a generalized version.
 --
