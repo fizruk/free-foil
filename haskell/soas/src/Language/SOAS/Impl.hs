@@ -77,10 +77,9 @@ applySubsts scope substs term =
     Node node -> Node <$> bitraverse goScoped (applySubsts scope substs) node
   where
     goScoped (ScopedAST binders body) =
-      case Foil.assertDistinct binders of
-        Foil.Distinct ->
-          let scope' = Foil.extendScopePattern binders scope
-           in ScopedAST binders <$> applySubsts scope' substs body
+      Foil.withOpenedNames scope binders $ \fresh inner under ->
+        let body' = substitute inner (under Foil.identitySubst) body
+        in ScopedAST (Foil.patternOf fresh) <$> applySubsts inner substs body'
 
 -- | A simultaneous substitution must satisfy all constraints. An arity
 -- mismatch makes the result false. Use 'checkSolution' for the reason.
@@ -118,10 +117,10 @@ checkSolution :: [Subst] -> [Constraint] -> Either Foil.ArityError Bool
 checkSolution substs constraints = and <$> traverse isSatisfied constraints
   where
     isSatisfied (ConstraintEq _loc binders l r) =
-      case Foil.assertDistinct binders of
-        Foil.Distinct ->
-          let scope = Foil.extendScopePattern binders Foil.emptyScope
-          in alphaEquiv scope <$> applySubsts scope substs l <*> applySubsts scope substs r
+      Foil.withOpenedNames Foil.emptyScope binders $ \_ scope under ->
+        let rename = under Foil.voidSubst
+            apply = applySubsts scope substs . substitute scope rename
+        in alphaEquiv scope <$> apply l <*> apply r
 
 -- * Entrypoint
 
