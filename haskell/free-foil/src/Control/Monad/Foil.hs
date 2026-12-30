@@ -108,7 +108,6 @@ module Control.Monad.Foil (
   lookupSubst,
   lookupSubstWith,
   mapSubstEntries,
-  mapSubst,
   identitySubst,
   nullSubstEntries,
   nullSubst,

@@ -27,7 +27,7 @@ Fixes:
 
 New:
 
-- `mapSubstEntries` and `nullSubstEntries` operate on the explicit entries of a substitution. The aliases `mapSubst` and `nullSubst` remain available. An explicit `x ↦ x` counts as an entry.
+- `mapSubstEntries` and `nullSubstEntries` operate on the explicit entries of a substitution. `nullSubst` remains available as an alias for `nullSubstEntries`. An explicit `x ↦ x` counts as an entry.
 - `insertNameBindersWith` computes an entry for each binder. For a separate list of entries, `insertNameBinders` reports `Missing` or `Surplus`. Repeated ids consume one entry per occurrence.
 - `withOpenedTelescope` lets an evaluator use the value of a binder’s type both in the rebuilt telescope and in the context for the next declaration.
 - Open a pattern of names with `withOpenedNames` to extend several substitutions under the same binders. For a pattern with scoped fields, use `withOpenedPattern` with the substitution for those fields.
@@ -39,7 +39,7 @@ New:
 - `foldrPattern`, a method of `CoSinkable`, visits each field in its own scope. For a typed binder, replace the `foldMapPayloads` method with `foldrPattern field bind (Typed ty x) z = field ty (bind x z)`. Patterns without payloads can use the default. The derived `foldMapPayloads` folds just the fields. Use `foldrTelescope` when you also need the labels.
 - `supportUnder` computes the free names of a pattern and its body. In `λ(x₀ : a₀). x₀`, it removes `x₀` from the support of the body before adding `a₀` from the type. Previously, `unsinkAST` could move this term into the empty scope. Use `supportUnderWith` for a custom query on the fields.
 - `PayloadSupport` computes the support of a field, with instances for `NoPayload` and `AST binder sig`. Neither `payloadSupport` nor `supportOf` requires `Distinct`. The identifiers collected by `payloadsSupport` alone do not distinguish free and bound names.
-- `lookupSubstWith`, a lookup with one continuation for a mapped name and another for one the substitution leaves as it is (no `InjectName` needed), and `mapSubst`, which maps the values of a substitution.
+- `lookupSubstWith` distinguishes an explicit entry from an implicit variable and requires no `InjectName` instance.
 - `sinkabilityProofKViaCoSinkable`: `sinkabilityProofK` for a pattern from its `coSinkabilityProof`, for a pattern that cannot derive `SinkableK`, such as one with payloads. `Telescope` gets a `SinkableK` instance through it, so that it can be the binder of a term.
 - `BindPayload`, the class of payloads a map of names applies to, with instances for `NoPayload` and `AST binder sig`. A payload that is a term is substituted into with `substitute` (`substitutePayload`), which on the normalisation benchmark with typed binders takes 0.95–0.97 of the time of `rbind`.
 

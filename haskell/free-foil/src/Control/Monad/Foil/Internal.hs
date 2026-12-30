@@ -2509,8 +2509,10 @@ lookupSubstWith unmapped mapped (UnsafeSubstitution env) (UnsafeName name) =
     Just ex -> mapped ex
     Nothing -> unmapped (UnsafeName name)
 
--- | Transform the explicit entries. When a name has no entry,
--- 'lookupSubst' still injects it directly into the result type.
+-- | Apply a function to the stored values only. If @x@ has no entry,
+-- @lookupSubst (mapSubstEntries f env) x@ gives @injectName x@ without
+-- calling @f@. To transform every lookup result, use @f . lookupSubst env@.
+--
 -- For example, mapping @\\v -> AppE v v@ over an empty substitution
 -- leaves @x@ alone. An explicit @x ↦ x@ becomes @x ↦ x x@.
 --
@@ -2521,13 +2523,6 @@ lookupSubstWith unmapped mapped (UnsafeSubstitution env) (UnsafeName name) =
 {-# INLINE mapSubstEntries #-}
 mapSubstEntries :: (e o -> e' o) -> Substitution e i o -> Substitution e' i o
 mapSubstEntries f (UnsafeSubstitution env) = UnsafeSubstitution (IntMap.map f env)
-
--- | Alias for 'mapSubstEntries'.
---
--- @since 0.7.0
-{-# INLINE mapSubst #-}
-mapSubst :: (e o -> e' o) -> Substitution e i o -> Substitution e' i o
-mapSubst = mapSubstEntries
 
 -- | Identity substitution maps each name to the corresponding variable.
 --
