@@ -77,62 +77,15 @@ walkTelescope step scope m (TelescopeCons label a x rest) k =
     walkTelescope step s m' rest $ \end out s' ->
       k end (TelescopeCons label b x' out) s'
 
--- | A telescope is a pattern, so the foil's own machinery walks it.
---
--- 'coSinkabilityProof' typechecks only because a payload is sunk by the
--- renaming of the scope /before/ its binder, rather than by the extended one.
---
--- 'withPattern' has to be written out rather than derived. The generic
--- implementation refuses a pattern with a field indexed by a scope, since it
--- would leave a payload that names a refreshed binder pointing at the name
--- that binder used to have. This instance follows the recipe in
--- 'transportPayload': a 'PatternTransport' threaded through the traversal,
--- with each payload moved by the transport and the scope reached /before/ its
--- own binder. Moving a payload may refresh its own binders, which is why the
--- instance needs @'RelMonad' 'Name' e@.
---
--- 'nameBinderListOf' is 'telescopeBinders', which reads the binders off the
--- telescope rather than rebuilding it with 'withPattern'.
-instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
+-- | Weaken and map each type in the prefix before its binder.
+-- The caller of 'withMappedPattern' supplies the action on types.
+instance Sinkable e => CoSinkable (Telescope label e) where
   coSinkabilityProof rename TelescopeEmpty cont = cont rename TelescopeEmpty
   coSinkabilityProof rename (TelescopeCons label payload binder rest) cont =
     coSinkabilityProof rename binder $ \rename' binder' ->
       coSinkabilityProof rename' rest $ \rename'' rest' ->
         cont rename''
           (TelescopeCons label (sinkabilityProof rename payload) binder' rest')
-
-  withPattern
-    :: forall f o n l r. Distinct o
-    => (forall x y z r'. Distinct z
-          => Scope z
-          -> NameBinder x y
-          -> (forall z'. DExt z z' => f x y z z' -> NameBinder z z' -> r')
-          -> r')
-    -> (forall x z z'. DExt z z' => f x x z z')
-    -> (forall x y y' z z' z''. (DExt z z', DExt z' z'')
-          => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-    -> Scope o
-    -> Telescope label e n l
-    -> (forall o'. DExt o o' => f n l o o' -> Telescope label e o o' -> Scope o' -> r)
-    -> r
-  withPattern withBinder unit comp = go verbatimTransport
-    where
-      go :: forall n' l' o' r'. Distinct o'
-         => PatternTransport n' o'
-         -> Scope o'
-         -> Telescope label e n' l'
-         -> (forall o''. DExt o' o''
-               => f n' l' o' o'' -> Telescope label e o' o'' -> Scope o'' -> r')
-         -> r'
-      go _transport scope TelescopeEmpty cont = cont unit TelescopeEmpty scope
-      go transport scope (TelescopeCons label payload binder rest) cont =
-        withBinder scope binder $ \fbinder binder' ->
-          go (transportUnderBinder transport binder binder')
-             (extendScope binder' scope)
-             rest $ \frest rest' scope'' ->
-            cont (comp fbinder frest)
-              (TelescopeCons label (transportPayload scope transport payload) binder' rest')
-              scope''
 
   nameBinderListOf = telescopeBinders
 
@@ -213,7 +166,7 @@ foldrTelescope step (TelescopeCons label ty b rest) z =
 -- | A telescope is sinkable through its 'coSinkabilityProof', so that it can
 -- be the binder of a term ('Control.Monad.Free.Foil.substitute' asks for
 -- 'SinkableK').
-instance (Sinkable e, RelMonad Name e) => SinkableK (Telescope label e) where
+instance Sinkable e => SinkableK (Telescope label e) where
   sinkabilityProofK = sinkabilityProofKViaCoSinkable
 
 -- | Visit each type before its binder. The binder callback receives
@@ -232,7 +185,7 @@ instance AlphaEquiv e => MatchPattern (Telescope label e) where
 
 -- | 'unifyPatterns' pairs the binders by position. 'unifyPatternsIn'
 -- additionally compares the types starting in a common outer scope.
-instance (Sinkable e, AlphaEquiv e, RelMonad Name e)
+instance (Sinkable e, AlphaEquiv e)
     => UnifiablePattern (Telescope label e) where
   -- The shape of a telescope is its length, so pairing its binders in order is
   -- enough here.
@@ -293,8 +246,6 @@ telescopeParams
   => Telescope label e n l -> [Param label e l]
 telescopeParams TelescopeEmpty = []
 telescopeParams (TelescopeCons label ty binder rest) =
-  -- 'assertExt' does not look at its argument. The binders of the rest are a
-  -- pattern without the 'RelMonad' constraint that the telescope itself needs.
   case (assertExt binder, assertExt (telescopeBinders rest)) of
     (Ext, Ext) ->
       Param label (sink (nameOf binder)) (sink ty)
@@ -303,7 +254,7 @@ telescopeParams (TelescopeCons label ty binder rest) =
 -- | The chain of binders a telescope forms.
 --
 -- This is 'nameBinderListOf' at a telescope, as a function of its own, which
--- needs no 'RelMonad' instance for the payloads.
+-- needs no 'Sinkable' instance for the payloads.
 --
 -- @since 0.4.0
 telescopeBinders :: Telescope label e n l -> NameBinderList n l

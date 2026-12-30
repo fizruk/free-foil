@@ -56,23 +56,7 @@ instance Foil.CoSinkable Typed where
   coSinkabilityProof rename (Typed ty x) cont =
     Foil.coSinkabilityProof rename x $ \rename' x' -> cont rename' (Typed (Foil.sinkabilityProof rename ty) x')
 
-  withPattern
-    :: forall f o n l r. Foil.Distinct o
-    => (forall x y z r'. Foil.Distinct z
-          => Foil.Scope z
-          -> Foil.NameBinder x y
-          -> (forall z'. Foil.DExt z z' => f x y z z' -> Foil.NameBinder z z' -> r')
-          -> r')
-    -> (forall x z z'. Foil.DExt z z' => f x x z z')
-    -> (forall x y y' z z' z''. (Foil.DExt z z', Foil.DExt z' z'')
-          => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-    -> Foil.Scope o
-    -> Typed n l
-    -> (forall o'. Foil.DExt o o' => f n l o o' -> Typed o o' -> Foil.Scope o' -> r)
-    -> r
-  withPattern withBinder _ _ scope (Typed ty x) cont =
-    withBinder scope x $ \fx x' ->
-      cont fx (Typed (Foil.transportPayload scope Foil.verbatimTransport ty) x') (Foil.extendScope x' scope)
+  nameBinderListOf (Typed _ x) = Foil.nameBinderListOf x
 
   type Payload Typed = Term
 

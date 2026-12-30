@@ -58,8 +58,6 @@ deriveGenericK ''AnnBinder
 instance Foil.SinkableK AnnBinder where
   sinkabilityProofK = Foil.sinkabilityProofKViaCoSinkable
 
--- | The annotation is a payload, so it is moved by hand (see
--- 'Foil.transportPayload').
 instance Foil.CoSinkable AnnBinder where
   type Payload AnnBinder = AnnTerm
 
@@ -72,11 +70,8 @@ instance Foil.CoSinkable AnnBinder where
   coSinkabilityProof rename (AnnBinder ann binder) cont =
     Foil.coSinkabilityProof rename binder $ \rename' binder' ->
       cont rename' (AnnBinder (Foil.sinkabilityProof rename ann) binder')
-  withPattern withBinder _unit _comp scope (AnnBinder ann binder) cont =
-    withBinder scope binder $ \fbinder binder' ->
-      cont fbinder
-        (AnnBinder (Foil.transportPayload scope Foil.verbatimTransport ann) binder')
-        (Foil.extendScope binder' scope)
+
+  nameBinderListOf (AnnBinder _ x) = Foil.nameBinderListOf x
 
 instance Foil.UnifiablePattern AnnBinder where
   unifyPatternsIn scope l@(AnnBinder x _) r@(AnnBinder y _)

@@ -280,16 +280,11 @@ not fixed. It also means the fixed fields have to be closed under what they
 depend on. Fixing `unit` while `A` is a variable is refused, since `unit : A`.
 Values are checked against the fields' declared types.
 
-Internally the parameters of a module are a labelled telescope, which is a
-free-foil *pattern* with a label and a payload per binder. It is written out in
-`Language.MLTT.Telescope`, with `CoSinkable` and `UnifiablePattern` by hand, so
-that scope extension, the names of a block and α-equivalence of two blocks all
-come from the library rather than from the demo. `withPattern` is written out
-rather than derived, and has to be: the generic implementation replaces a
-pattern's binders and leaves its other fields alone, which is wrong once a field
-names one of those binders, so it refuses a pattern with such a field. The
-telescope threads a `PatternTransport` instead, which is the library's answer to
-exactly this.
+The parameters of a module form a labelled telescope. `Language.MLTT.Telescope`
+uses `Control.Monad.Foil.Telescope` with parameter names as labels and types
+as payloads. In `(A : 𝕌) (x : A)`, `withMappedPattern` visits `𝕌` before
+binding `A`. It then uses the extended map to visit the type of `x`, so
+renaming `A` also renames its occurrence in that type.
 
 `examples/theories.mltt` puts the layer to work: a `Monoid` telescope carrying
 associativity and both unit laws, two lemmas proved once from those laws, and

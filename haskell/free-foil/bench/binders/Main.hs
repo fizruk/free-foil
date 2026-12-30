@@ -52,17 +52,6 @@ instance Foil.CoSinkable PairPattern where
 instance Foil.UnifiablePattern PairPattern
 instance Foil.MatchPattern PairPattern
 
--- | 'PairPattern' with 'Foil.gnameBinderListOf' for 'Foil.nameBinderListOf'.
-data GPairPattern (n :: Foil.S) (l :: Foil.S) where
-  GPairPattern :: Foil.NameBinder n i -> Foil.NameBinder i l -> GPairPattern n l
-
-deriveGenericK ''GPairPattern
-instance Foil.SinkableK GPairPattern
-instance Foil.HasNameBinders GPairPattern
-instance Foil.CoSinkable GPairPattern where
-  type Payload GPairPattern = Foil.NoPayload
-  nameBinderListOf = Foil.gnameBinderListOf
-
 -- | A pattern of variables and pairs with the instance that
 -- 'mkCoSinkableFoilPattern' generates, as in a language generated from a BNFC grammar.
 newtype RawIdent = RawIdent String
@@ -71,8 +60,7 @@ data RawPattern = RawPatternVar RawIdent | RawPatternPair RawPattern RawPattern
 mkFoilPattern ''RawIdent ''RawPattern
 mkCoSinkableFoilPattern ''RawIdent ''RawPattern
 
--- | A pattern of two binders with 'Foil.withPattern' written by hand and no
--- other method.
+-- | A handwritten instance for a pair of binders.
 data HandPair (n :: Foil.S) (l :: Foil.S) where
   HandPair :: Foil.NameBinder n i -> Foil.NameBinder i l -> HandPair n l
 
@@ -83,14 +71,17 @@ instance Foil.CoSinkable HandPair where
       Foil.coSinkabilityProof rename' y $ \rename'' y' ->
         cont rename'' (HandPair x' y')
 
-  withPattern withBinder _unit comp scope (HandPair x y) cont =
-    withBinder scope x $ \fx x' ->
+  nameBinderListOf (HandPair x y) =
+    Foil.NameBinderListCons x (Foil.NameBinderListCons y Foil.NameBinderListEmpty)
+
+  withMappedPattern refresh extend _ _ scope mapping (HandPair x y) cont =
+    refresh scope x $ \x' ->
       let scope' = Foil.extendScope x' scope
-       in withBinder scope' y $ \fy y' ->
-            cont (comp fx fy) (HandPair x' y') (Foil.extendScope y' scope')
+      in refresh scope' y $ \y' ->
+        cont (extend (extend mapping x x') y y') (HandPair x' y') (Foil.extendScope y' scope')
 
 -- | A copy of the pattern of "Language.LambdaPi.Impl.Foil" and its instance:
--- wildcards, variables and pairs, with a recursive 'Foil.withPattern' and
+-- wildcards, variables and pairs, with a recursive 'Foil.withMappedPattern' and
 -- 'Foil.nameBinderListOf' written by hand.
 data LPPattern (n :: Foil.S) (l :: Foil.S) where
   LPWildcard :: LPPattern n n
@@ -110,14 +101,15 @@ instance Foil.CoSinkable LPPattern where
           Foil.coSinkabilityProof rename' r $ \rename'' r' ->
             cont rename'' (LPPair l' r')
 
-  withPattern withNameBinder id' combine scope pattern cont =
+  withMappedPattern refresh extend weaken field scope mapping pattern cont =
     case pattern of
-      LPWildcard -> cont id' LPWildcard scope
-      LPVar x    -> withNameBinder scope x $ \f x' ->
-        cont f (LPVar x') (Foil.extendScope x' scope)
-      LPPair l r -> Foil.withPattern withNameBinder id' combine scope l $ \fl l' scope' ->
-        Foil.withPattern withNameBinder id' combine scope' r $ \fr r' scope'' ->
-          cont (combine fl fr) (LPPair l' r') scope''
+      LPWildcard -> cont mapping LPWildcard scope
+      LPVar x -> refresh scope x $ \x' ->
+        cont (extend mapping x x') (LPVar x') (Foil.extendScope x' scope)
+      LPPair l r ->
+        Foil.withMappedPattern refresh extend weaken field scope mapping l $ \mapping' l' scope' ->
+          Foil.withMappedPattern refresh extend weaken field scope' mapping' r $ \mapping'' r' scope'' ->
+            cont mapping'' (LPPair l' r') scope''
 
   nameBinderListOf pattern = go pattern Foil.NameBinderListEmpty
     where
@@ -215,7 +207,6 @@ main =
         ffPair = FFBPatternPair (FFBPatternVar b1) (FFBPatternVar b2)
         handPair = HandPair b1 b2
         lpPair = LPPair (LPVar b1) (LPVar b2)
-        gpair = GPairPattern b1 b2
         args = [Node (App t t), t]
         t = pairChain 1
         chain = pairChain 1000
@@ -256,10 +247,6 @@ main =
               , bgroup "generic pattern of 2"
                   [ bench "known type"   $ whnf (size . Foil.nameBinderListOf) pair
                   , bench "a dictionary" $ whnf listedSome (SomePattern pair)
-                  ]
-              , bgroup "generic pattern of 2 with gnameBinderListOf"
-                  [ bench "known type"   $ whnf (size . Foil.nameBinderListOf) gpair
-                  , bench "a dictionary" $ whnf listedSome (SomePattern gpair)
                   ]
               ]
           , bgroup "addSubstPattern, generic pattern of 2"

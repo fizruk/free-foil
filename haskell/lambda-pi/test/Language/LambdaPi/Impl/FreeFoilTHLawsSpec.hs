@@ -12,7 +12,7 @@ import           Language.LambdaPi.Impl.LawsSyntax (foilPatternNames, genFoilPat
                                                     genFoilPatternPair, termSyntax)
 
 -- | The instances of the patterns are generic, so this checks the generic
--- 'Control.Monad.Foil.withPattern' and 'Control.Monad.Foil.coSinkabilityProof',
+-- 'Control.Monad.Foil.withMappedPattern' and 'Control.Monad.Foil.coSinkabilityProof',
 -- and the default 'Control.Monad.Foil.unifyPatterns'. The pins are along
 -- renamings that are not inclusions, outside the domain of the laws.
 spec :: Spec

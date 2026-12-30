@@ -6,6 +6,8 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- Replace `withPattern` with `withMappedPattern`. Previously, rebuilding `(x : a)` in an unrelated scope could leave `a` out of scope. Supply a map for the free names and an action on fields. For patterns of names, `withOpenedNames` refreshes the binders and extends substitutions. Handwritten `CoSinkable` instances without generic defaults also need `nameBinderListOf`.
+- `verbatimTransport` now has type `PatternTransport n n`. Use `sink verbatimTransport` for a distinct extension or `renamingTransport rename` for an explicit map. `transportUnderBinder` requires `DExt` for the output binder and `transportPayload` requires `Sinkable` for the field type.
 - `sinkabilityProof`, `coSinkabilityProof`, `sinkabilityProof2`, `extendRenaming`, and `extendRenamingNameBinder` now take a `Weakening n l` in place of a function `Name n -> Name l`. A copied binder can shadow a name in the target scope, so these operations cannot implement arbitrary renamings.
   - In handwritten instances, replace `w x` on a name with `weakenName w x`. Recursive calls still pass `w` unchanged. For capture-avoiding renaming, use `liftRM target rename term`. The types of `sink`, `sink1`, and `sink2` are unchanged.
 - `addSubstList`, `addSubstPattern`, and `substitutePattern` return `Either ArityError` and require one argument per binder occurrence. A shortage gives `Left Missing` and a surplus gives `Left Surplus`. Previously, supplying too few arguments could raise an exception and extras were ignored. The check inspects the list spine without evaluating the arguments.
@@ -30,6 +32,7 @@ Fixes:
 
 New:
 
+- `namesOfPattern`, `extendScopePattern`, and `unsinkNamePattern` no longer require `Distinct` for the outer scope. The `CoSinkable`, `SinkableK`, and `UnifiablePattern` instances for `Telescope` no longer require `RelMonad Name` for the type of annotations.
 - `GlobalName` and `LocalName` now have `Sinkable` and `SinkableK` instances. A record containing either can derive `Sinkable` generically. Use `sinkabilityProofKViaSinkable` to supply `sinkabilityProofK` for another type with one scope index.
 - `weakening` witnesses a distinct extension. Use `identityWeakening` for an unchanged scope, `composeWeakening` for successive weakenings, and `underBinder` to weaken a body under a copied binder.
 - `mapSubstEntries` and `nullSubstEntries` operate on the explicit entries of a substitution. `nullSubst` remains available as an alias for `nullSubstEntries`. An explicit `x ↦ x` counts as an entry.

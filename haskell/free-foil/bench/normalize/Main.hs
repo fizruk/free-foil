@@ -65,9 +65,7 @@ instance Foil.CoSinkable Typed where
   coSinkabilityProof rename (Typed ty x) cont =
     Foil.coSinkabilityProof rename x $ \rename' x' -> cont rename' (Typed (Foil.sinkabilityProof rename ty) x')
 
-  withPattern withBinder _ _ scope (Typed ty x) cont =
-    withBinder scope x $ \fx x' ->
-      cont fx (Typed (Foil.transportPayload scope Foil.verbatimTransport ty) x') (Foil.extendScope x' scope)
+  nameBinderListOf (Typed _ x) = Foil.nameBinderListOf x
 
   type Payload Typed = TExpr
 

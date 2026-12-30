@@ -618,14 +618,9 @@ withFreshPattern
   -> (forall o'. DExt o o' => (Substitution e n o -> Substitution e l o') -> pattern o o' -> Scope o' -> r)
   -- ^ Continuation, accepting the refreshed pattern and the extended scope.
   -> r
-withFreshPattern scope pattern cont = withPattern
-  (\scope' binder f -> withFresh scope'
-    (\binder' -> f (WithRefreshedPattern (\subst -> addRename (sink subst) binder (nameOf binder'))) binder'))
-  idWithRefreshedPattern
-  compWithRefreshedPattern
-  scope
-  pattern
-  (\(WithRefreshedPattern f) pattern' scope' -> cont f pattern' scope')
+withFreshPattern scope pattern cont =
+  withOpenedNamesUsing freshBinder scope pattern $ \fresh inner extend ->
+    cont extend (patternOf fresh) inner
 
 -- | Safely rename (if necessary) a given name to extend a given scope.
 -- This is similar to 'withFresh', except if the name does not clash with
@@ -708,14 +703,9 @@ withRefreshedPattern
   -> (forall o'. DExt o o' => (Substitution e n o -> Substitution e l o') -> pattern o o' -> Scope o' -> r)
   -- ^ Continuation, accepting the refreshed pattern and the extended scope.
   -> r
-withRefreshedPattern scope pattern cont = withPattern
-  (\scope' binder f -> withRefreshed scope' (nameOf binder)
-    (\binder' -> f (WithRefreshedPattern (\subst -> addRename (sink subst) binder (nameOf binder'))) binder'))
-  idWithRefreshedPattern
-  compWithRefreshedPattern
-  scope
-  pattern
-  (\(WithRefreshedPattern f) pattern' scope' -> cont f pattern' scope')
+withRefreshedPattern scope pattern cont =
+  withOpenedNames scope pattern $ \fresh inner extend ->
+    cont extend (patternOf fresh) inner
 
 -- | Refresh (if needed) bound variables introduced in a pattern.
 --
@@ -733,18 +723,21 @@ withRefreshedPattern'
   => Scope o
   -> pattern n l
   -> (forall o'. DExt o o' => ((Name n -> e o) -> Name l -> e o') -> pattern o o' -> Scope o' -> r) -> r
-withRefreshedPattern' scope pattern cont = withPattern
-  (\scope' binder f -> withRefreshed scope' (nameOf binder)
-    (\binder' ->
-      let k subst name = case unsinkName binder name of
-              Nothing    -> injectName (nameOf binder')
-              Just name' -> sink (subst name')
-       in f (WithRefreshedPattern' k) binder'))
-  idWithRefreshedPattern'
-  compWithRefreshedPattern'
-  scope
-  pattern
-  (\(WithRefreshedPattern' f) pattern' scope' -> cont f pattern' scope')
+withRefreshedPattern' scope pattern cont =
+  withMappedPattern refreshBinder step weaken (\_ _ v -> case v of {})
+    scope (FunctionExtension id) pattern $ \(FunctionExtension f) out inner ->
+      cont f out inner
+  where
+    step :: (DExt y y', Sinkable t, InjectName t)
+         => FunctionExtension t a b x y -> NameBinder x x' -> NameBinder y y'
+         -> FunctionExtension t a b x' y'
+    step (FunctionExtension f) x y = FunctionExtension $ \env v ->
+      case unsinkName x v of
+        Nothing -> injectName (nameOf y)
+        Just u  -> sink (f env u)
+    weaken :: (DExt y y', Sinkable t)
+           => FunctionExtension t a b x y -> FunctionExtension t a b x y'
+    weaken (FunctionExtension f) = FunctionExtension (\env -> sink . f env)
 
 -- | Unsafely declare that a given name (binder)
 -- is already fresh in any scope @n'@.
@@ -758,54 +751,10 @@ unsafeAssertFresh binder cont =
     Distinct -> case unsafeExt @n' @l' of
       Ext -> cont (unsafeCoerce binder)
 
--- | Auxiliary structure to accumulate substitution extensions
--- produced when refreshing a pattern.
--- Used in 'withRefreshedPattern' and 'withFreshPattern'.
+-- | Extend a function-valued substitution under successive binders.
 --
--- @since 0.1.0
-newtype WithRefreshedPattern e n l o o' = WithRefreshedPattern (Substitution e n o -> Substitution e l o')
-
--- | Trivial substitution (coercion via 'sink').
---
--- @since 0.1.0
-idWithRefreshedPattern :: (Sinkable e, DExt o o') => WithRefreshedPattern e n n o o'
-idWithRefreshedPattern = WithRefreshedPattern sink
-
--- | Composition of substitution extensions.
---
--- @since 0.1.0
-compWithRefreshedPattern
-  :: (DExt o o', DExt o' o'')
-  => WithRefreshedPattern e n i o o'
-  -> WithRefreshedPattern e i l o' o''
-  -> WithRefreshedPattern e n l o o''
-compWithRefreshedPattern (WithRefreshedPattern f) (WithRefreshedPattern g) =
-  WithRefreshedPattern (g . f)
-
--- | Auxiliary structure to accumulate substitution extensions
--- and the extended scope produced when refreshing a pattern.
--- Similar to 'WithRefreshedPattern', except here substitutions are represented as functions.
--- Used in 'withRefreshedPattern''.
---
--- @since 0.1.0
-newtype WithRefreshedPattern' e n l (o :: S) (o' :: S) = WithRefreshedPattern' ((Name n -> e o) -> Name l -> e o')
-
--- | Trivial substitution extension (coercion via 'sink').
---
--- @since 0.1.0
-idWithRefreshedPattern' :: (Sinkable e, DExt o o') => WithRefreshedPattern' e n n o o'
-idWithRefreshedPattern' = WithRefreshedPattern' (\f n -> sink (f n))
-
--- | Composition of substitution extensions.
---
--- @since 0.1.0
-compWithRefreshedPattern'
-  :: (DExt o o', DExt o' o'')
-  => WithRefreshedPattern' e n i o o'
-  -> WithRefreshedPattern' e i l o' o''
-  -> WithRefreshedPattern' e n l o o''
-compWithRefreshedPattern' (WithRefreshedPattern' f) (WithRefreshedPattern' g) =
-  WithRefreshedPattern' (g . f)
+-- @since 0.7.0
+newtype FunctionExtension e a b x y = FunctionExtension ((Name a -> e b) -> Name x -> e y)
 
 -- ** Extracting proofs from binders and patterns
 
@@ -1423,33 +1372,13 @@ instance CoSinkable NameBinderList where
       coSinkabilityProof rename' binders $ \rename'' binders' ->
         cont rename'' (NameBinderListCons binder' binders')
 
-  withPattern
-    :: forall o f n l r. Distinct o
-    => (forall x y z r'. Distinct z => Scope z -> NameBinder x y -> (forall z'. DExt z z' => f x y z z' -> NameBinder z z' -> r') -> r')
-    -> (forall x z z'. DExt z z' => f x x z z')
-    -> (forall x y y' z z' z''. (DExt z z', DExt z' z'') => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-    -> Scope o
-    -> NameBinderList n l
-    -> (forall o'. DExt o o' => f n l o o' -> NameBinderList o o' -> Scope o' -> r)
-    -> r
-  withPattern withBinder unit comp = go
-    where
-      -- The loop takes the three functions from its context, so that a call
-      -- with known functions specialises it when 'withPattern' inlines.
-      go
-        :: forall p i. Distinct p
-        => Scope p
-        -> NameBinderList i l
-        -> (forall p'. DExt p p' => f i l p p' -> NameBinderList p p' -> Scope p' -> r)
-        -> r
-      go scope binders cont = case binders of
-        NameBinderListEmpty -> cont unit NameBinderListEmpty scope
-        NameBinderListCons x xs ->
-          withBinder scope x $ \f x' ->
-            let scope' = extendScope x' scope
-            in go scope' xs $ \f' xs' scope'' ->
-                cont (comp f f') (NameBinderListCons x' xs') scope''
-  {-# INLINE withPattern #-}
+  withMappedPattern _ _ _ _ scope env NameBinderListEmpty cont =
+    cont env NameBinderListEmpty scope
+  withMappedPattern refresh extend weaken field scope env (NameBinderListCons x xs) cont =
+    refresh scope x $ \x' ->
+      withMappedPattern refresh extend weaken field (extendScope x' scope)
+        (extend env x x') xs $ \env' xs' inner ->
+          cont env' (NameBinderListCons x' xs') inner
 
   nameBinderListOf = id
 
@@ -1471,7 +1400,7 @@ absurd2 v2 = case v2 of {}
 instance CoSinkable V2 where
   type Payload V2 = NoPayload
   coSinkabilityProof _ v2 _ = absurd2 v2
-  withPattern _ _ _ _ v2 _ = absurd2 v2
+  withMappedPattern _ _ _ _ _ _ v2 _ = absurd2 v2
   nameBinderListOf = absurd2
 instance UnifiablePattern V2 where
   unifyPatterns = absurd2
@@ -1485,7 +1414,7 @@ data U2 (n :: S) (l :: S) where
 instance CoSinkable U2 where
   type Payload U2 = NoPayload
   coSinkabilityProof rename U2 cont = cont rename U2
-  withPattern _withBinder unit _combine scope U2 cont = cont unit U2 scope
+  withMappedPattern _ _ _ _ scope env U2 cont = cont env U2 scope
   nameBinderListOf U2 = NameBinderListEmpty
 instance UnifiablePattern U2 where
   unifyPatterns U2 U2 = SameNameBinders emptyNameBinders
@@ -2185,84 +2114,16 @@ class CoSinkable (pattern :: S -> S -> Type) where
   coSinkabilityProof rename p cont = gsinkabilityProof2 rename (fromK @_ @pattern p) $ \rename' p' ->
     cont rename' (toK @_ @pattern p')
 
-  -- | Generalized processing of a pattern.
-  --
-  -- You can see 'withPattern' as a CPS-style traversal over the binders in a pattern.
-  --
-  -- Visit each binding occurrence in order. Traversing the rebuilt
-  -- pattern must recover the replacement binders in the order in which
-  -- the callback supplied them, even when two input ids coincide.
-  --
-  -- == Patterns that carry scoped payloads
-  --
-  -- Note that the ambient scope @o@ and the pattern's own scope @n@ are
-  -- unrelated: 'nameBinderListOf' passes 'emptyScope' and 'namesOfPattern'
-  -- passes no scope at all. The only thing relating the two is the pair of
-  -- binders each step of the traversal produces, the one the pattern has and
-  -- the one the callback hands back.
-  --
-  -- A pattern whose fields are all binders and plain data does not notice this,
-  -- and can take the default implementation. A pattern carrying a field indexed
-  -- by /its own scope/, such as the type of a telescope's step, does notice: to
-  -- rebuild that field at @o@ it needs a renaming, and the only honest one is
-  -- the identity on the raw names the pattern does not bind, corrected at the
-  -- binders that were refreshed. That renaming is 'PatternTransport', and such
-  -- a pattern should implement 'withPattern' by hand, threading one through the
-  -- traversal. See 'transportPayload' for the whole recipe.
-  --
-  -- The default implementation cannot do this, since it goes through
-  -- 'unsafeSetNameBinders', which replaces the binders and leaves every other
-  -- field as it stands: a payload mentioning a refreshed binder would keep the
-  -- name that binder used to have. Rather than answer wrongly, it refuses: a
-  -- field indexed by a scope is a type error in the generic implementation,
-  -- naming the field and pointing here.
-  withPattern
-    :: Distinct o
-    => (forall x y z r'. Distinct z => Scope z -> NameBinder x y -> (forall z'. DExt z z' => f x y z z' -> NameBinder z z' -> r') -> r')
-    -- ^ Processing of a single 'NameBinder', this will be applied to each binder in a pattern.
-    -> (forall x z z'. DExt z z' => f x x z z')
-    -- ^ Result in case no binders are present. This can be seen as scope-indexed 'mempty'.
-    -> (forall x y y' z z' z''. (DExt z z', DExt z' z'') => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-    -- ^ Composition of results for nested binders/patterns. This can be seen as scope-indexed 'mappend'.
-    -> Scope o
-    -- ^ Ambient scope.
-    -> pattern n l
-    -- ^ Pattern to process.
-    -> (forall o'. DExt o o' => f n l o o' -> pattern o o' -> Scope o' -> r)
-    -- ^ Continuation, accepting the result for the entire pattern, a (possibly refreshed) pattern, and the scope extended by that pattern.
-    -> r
-  default withPattern
-    :: (Distinct o, GenericK pattern, GValidNameBinders pattern (RepK pattern), GHasNameBinders (RepK pattern))
-    => (forall x y z r'. Distinct z => Scope z -> NameBinder x y -> (forall z'. DExt z z' => f x y z z' -> NameBinder z z' -> r') -> r')
-    -> (forall x z z'. DExt z z' => f x x z z')
-    -> (forall x y y' z z' z''. (DExt z z', DExt z' z'') => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-    -> Scope o
-    -> pattern n l
-    -> (forall o'. DExt o o' => f n l o o' -> pattern o o' -> Scope o' -> r)
-    -> r
-  withPattern = gunsafeWithPatternViaHasNameBinders
-  -- Inlining the generic traversal lets a caller with known functions, such
-  -- as the default 'nameBinderListOf', specialise it.
-  {-# INLINE withPattern #-}
-
-  -- | Collect name binders of a generalized pattern into a name binder list,
-  -- in the order 'withPattern' visits them.
-  --
-  -- The default collects them with 'withPattern'
-  -- ('nameBinderListOfViaWithPattern'). It is cheap when the instance's
-  -- 'withPattern' inlines into it, as the generic default does and as a
-  -- non-recursive one marked @INLINE@ does. Otherwise it costs a traversal
-  -- that allocates several closures per binder, and an instance should list
-  -- its binders directly, as the instances that @mkCoSinkableFoilPattern@ and
-  -- @mkFreeFoil@ generate do. An instance with the generic 'withPattern' can
-  -- take 'gnameBinderListOf'.
-  --
-  -- This is a method of 'CoSinkable' since 0.6.0. Up to 0.5.0, it was a
-  -- function outside the class, of the same type.
+  -- | Collect the binders in order, without rebuilding the pattern.
+  -- The generic default reads the binding fields of the representation.
+  -- In a handwritten instance, list the same binders as 'foldrPattern'.
   --
   -- @since 0.2.0
   nameBinderListOf :: pattern n l -> NameBinderList n l
-  nameBinderListOf = nameBinderListOfViaWithPattern
+  default nameBinderListOf
+    :: (GenericK pattern, GHasNameBinders (RepK pattern))
+    => pattern n l -> NameBinderList n l
+  nameBinderListOf = gnameBinderListOf
   {-# INLINE nameBinderListOf #-}
 
   -- | The fields of a pattern indexed by its own scope, such as the type of
@@ -2288,26 +2149,14 @@ class CoSinkable (pattern :: S -> S -> Type) where
   -- for the next step. 'withOpenedPattern' and 'withOpenedNames' rely
   -- on these laws to certify freshness without a second traversal.
   --
-  -- 'withPattern' relates the pattern's scope @n@ to the ambient scope @o@
-  -- by the binders alone, so a payload that mentions a name of @n@ keeps it
-  -- ('PatternTransport'). That is right when @o@ extends @n@, and wrong when
-  -- the names of @n@ are mapped to something else, as 'substitute' maps
-  -- them. This method takes the map along: each payload goes through the
-  -- given function with the map reached /before/ its binder, and the map is
-  -- extended under each binder.
+  -- In @(x : a) (y : x)@ the first field needs the image of @a@ in
+  -- the initial map. Extend that map by the replacement for @x@ before
+  -- visiting the second field. Each field uses the map and scope reached
+  -- /before/ its own binder.
   --
-  -- The arguments are how to refresh a binder against the ambient scope
-  -- (as 'withRefreshed' or 'withFresh' do), how to extend the map under a
-  -- binder, how to sink the map into a larger ambient scope, and how to map
-  -- a payload.
-  --
-  -- A pattern without payloads takes the default, which refreshes the
-  -- binders through 'withPattern', extends the map under each and never
-  -- calls the payload function. For a substitution it is what
-  -- 'withRefreshedPattern' does. A pattern with payloads sets 'Payload' and
-  -- implements this method by hand, mapping each payload in the scope before
-  -- its binder; the default requires @'Payload' pattern ~ 'NoPayload'@, so
-  -- that it cannot be taken by mistake.
+  -- The generic default replaces binders by position. It requires
+  -- @'Payload' pattern ~ 'NoPayload'@. For scoped fields, implement
+  -- this method and 'foldrPattern' as in "Control.Monad.Foil.Telescope".
   --
   -- @since 0.7.0
   withMappedPattern
@@ -2331,7 +2180,8 @@ class CoSinkable (pattern :: S -> S -> Type) where
     -- rebuilt pattern, and the scope extended by it.
     -> r
   default withMappedPattern
-    :: (Payload pattern ~ NoPayload, Distinct o)
+    :: ( Payload pattern ~ NoPayload, Distinct o, GenericK pattern
+       , GValidNameBinders pattern (RepK pattern), GHasNameBinders (RepK pattern))
     => (forall x y z r'. Distinct z => Scope z -> NameBinder x y -> (forall z'. DExt z z' => NameBinder z z' -> r') -> r')
     -> (forall x x' y y'. DExt y y' => m x y -> NameBinder x x' -> NameBinder y y' -> m x' y')
     -> (forall x y y'. DExt y y' => m x y -> m x y')
@@ -2341,13 +2191,12 @@ class CoSinkable (pattern :: S -> S -> Type) where
     -> pattern n l
     -> (forall o'. DExt o o' => m l o' -> pattern o o' -> Scope o' -> r)
     -> r
-  withMappedPattern refresh extend sinkMap _mapPayload scope m pattern cont = withPattern
-    (\scope' binder k -> refresh scope' binder (\binder' -> k (MappedPattern (\m' -> extend m' binder binder')) binder'))
-    (MappedPattern sinkMap)
-    (\(MappedPattern f) (MappedPattern g) -> MappedPattern (g . f))
-    scope
-    pattern
-    (\(MappedPattern f) pattern' scope' -> cont (f m) pattern' scope')
+  withMappedPattern refresh extend weaken field scope env pat cont =
+    withMappedPattern refresh extend weaken field scope env (gnameBinderListOf pat) $
+      \env' binders inner ->
+        -- The generic check excludes scoped payloads. We replace every
+        -- binder in the same order in which the generic traversal read it.
+        cont env' (gunsafeSetNameBinderList (unsafeCoerce pat) binders) inner
   {-# INLINE withMappedPattern #-}
 
   -- | Fold a pattern from the body outwards. A field contributes in its
@@ -2395,12 +2244,6 @@ foldMapPayloads f p = C.getConst (foldrPattern
 --
 -- @since 0.7.0
 data NoPayload (n :: S)
-
--- | Auxiliary structure to accumulate the extensions of a map of names under
--- the binders of a pattern. Used by the default 'withMappedPattern'.
---
--- @since 0.7.0
-newtype MappedPattern m n l o o' = MappedPattern (m n o -> m l o')
 
 -- | Payloads of type @t@ that a map of names to @e@ applies to, as 'rbind'
 -- applies one to a term. 'substitute' needs it for the payloads of its
@@ -2532,146 +2375,70 @@ extendSubstitution subst binder binder' = addRename (sink subst) binder (nameOf 
 
 -- ** Transporting a pattern's payloads
 
--- | The renaming that carries a pattern's payloads into the ambient scope of
--- 'withPattern'.
---
--- A pattern may carry fields indexed by its own scope, the standard example
--- being a telescope, where each step has a type in the scope the steps before
--- it extend to. Rebuilding such a pattern at the ambient scope means rebuilding
--- those fields there too, and 'withPattern' hands the instance no renaming for
--- it. This is that renaming, accumulated as the traversal goes.
---
--- It is abstract on purpose: the only ways to build one are 'verbatimTransport'
--- and 'transportUnderBinder', which together are exactly what a correct
--- 'withPattern' does.
---
--- Soundness rests on what 'withPattern' is allowed to do. It replaces binders
--- and nothing else, so a raw name the pattern does not bind means in @o@ what
--- it meant in @n@, and the identity on raw names is a renaming from the one to
--- the other. That is the same coercion 'extendRenaming' and 'unsafeAssertFresh'
--- already perform.
+-- | A renaming of a pattern prefix. When every visible name keeps its
+-- id and binding, 'transportPayload' can reuse the whole field.
 --
 -- @since 0.4.0
 data PatternTransport (n :: S) (o :: S)
-  = TransportVerbatim
-    -- ^ No binder was refreshed, so raw names are unchanged throughout.
+  = TransportVerbatim (Weakening n o)
   | TransportRenamed (Name n -> Name o)
-    -- ^ Some binder was refreshed, so payloads have to be traversed.
+type role PatternTransport nominal nominal
 
--- | The transport to start a 'withPattern' traversal with, before any binder
--- has been seen.
+instance Sinkable (PatternTransport n) where
+  sinkabilityProof w (TransportVerbatim v) = TransportVerbatim (composeWeakening v w)
+  sinkabilityProof w (TransportRenamed f) = TransportRenamed (weakenName w . f)
+
+-- | Start in the same scope. Use @'sink' 'verbatimTransport'@ for
+-- a distinct extension, or 'renamingTransport' for a different map.
 --
 -- @since 0.4.0
-verbatimTransport :: PatternTransport n o
-verbatimTransport = TransportVerbatim
+verbatimTransport :: PatternTransport n n
+verbatimTransport = TransportVerbatim identityWeakening
 
--- | Extend a transport by one binder of the pattern.
+-- | Supply the images of the free names before the first field.
 --
--- The names of the inner scope are the binder's own, which goes to whatever the
--- refreshed binder introduces, and the names of the outer scope, which the
--- transport so far already answers for.
+-- @since 0.7.0
+renamingTransport :: (Name n -> Name o) -> PatternTransport n o
+renamingTransport = TransportRenamed
+
+-- | Extend the map with the replacement binder. The output binder must
+-- be fresh so that earlier images still denote the same names.
 --
 -- @since 0.4.0
 transportUnderBinder
-  :: PatternTransport n o
-  -> NameBinder n i    -- ^ The binder as the pattern has it.
-  -> NameBinder o o'   -- ^ The binder 'withPattern' handed back.
+  :: DExt o o'
+  => PatternTransport n o -> NameBinder n i -> NameBinder o o'
   -> PatternTransport i o'
-transportUnderBinder transport binder binder'
-  | TransportVerbatim <- transport, unchanged = TransportVerbatim
-  | otherwise = TransportRenamed $ \name ->
-      if nameId name == nameId (nameOf binder)
-        then nameOf binder'
-        else unsafeCoerce (transportName transport (unsafeCoerce name))
-  where
-    unchanged = nameId (nameOf binder) == nameId (nameOf binder')
+transportUnderBinder (TransportVerbatim UnsafeWeakening) x y
+  | nameId (nameOf x) == nameId (nameOf y) =
+      -- As in 'underBinder', the same binding site shadows the same id.
+      TransportVerbatim UnsafeWeakening
+transportUnderBinder transport x y = TransportRenamed $ \v ->
+  case unsinkName x v of
+    Nothing -> nameOf y
+    Just u  -> sink (transportName transport u)
 
--- | Carry a payload along a transport, into the ambient scope.
+-- | Rename each field in the scope before its own binder. If @x₀@
+-- moves to @x₁@, a later field @λx₁. x₀@ must refresh its binder.
 --
--- While no binder has been refreshed, the payload is taken over as it stands,
--- so the traversals that never rename ('extendScopePattern', 'namesOfPattern',
--- 'nameBinderListOf') do not walk payloads at all.
---
--- Otherwise the payload is renamed with 'rbind', which refreshes the payload's
--- own binders where they would capture. For instance, if a binder @x0@ of the
--- pattern is refreshed to @x1@, a later payload @λx1. x0@ becomes @λx2. x1@,
--- and choosing @x2@ needs the ambient scope.
---
--- For a telescope of labelled steps, 'withPattern' uses the transport as follows.
---
--- > instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
--- >   type Payload (Telescope label e) = e
--- >   withPattern withBinder unit comp = go verbatimTransport
--- >     where
--- >       go _transport scope TelescopeEmpty cont = cont unit TelescopeEmpty scope
--- >       go transport scope (TelescopeCons label payload binder rest) cont =
--- >         withBinder scope binder $ \fbinder binder' ->
--- >           go (transportUnderBinder transport binder binder')
--- >              (extendScope binder' scope) rest $ \frest rest' scope'' ->
--- >             cont (comp fbinder frest)
--- >               (TelescopeCons label (transportPayload scope transport payload)
--- >                              binder' rest')
--- >               scope''
---
--- Note which transport and which scope each payload takes: those reached
--- /before/ its own binder, since that is the scope the payload lives in.
+-- > withMappedPattern refreshBinder transportUnderBinder sink transportPayload
+-- >   scope (renamingTransport rename) telescope k
 --
 -- @since 0.4.0
 transportPayload
-  :: (RelMonad Name e, Distinct o)
-  => Scope o                -- ^ The ambient scope the payload is carried into.
-  -> PatternTransport n o
-  -> e n
-  -> e o
-transportPayload _scope TransportVerbatim         payload = unsafeCoerce payload
-transportPayload scope  (TransportRenamed rename) payload = rbind scope payload (rreturn . rename)
+  :: (Sinkable e, RelMonad Name e, Distinct o)
+  => Scope o -> PatternTransport n o -> e n -> e o
+transportPayload _ (TransportVerbatim UnsafeWeakening) payload =
+  -- The representation law of 'Sinkable' applies to this weakening.
+  unsafeCoerce payload
+transportPayload scope (TransportRenamed rename) payload = rbind scope payload (rreturn . rename)
 
 -- | Carry a single name along a transport.
 --
 -- @since 0.4.0
 transportName :: PatternTransport n o -> Name n -> Name o
-transportName TransportVerbatim         = unsafeCoerce
+transportName (TransportVerbatim w) = weakenName w
 transportName (TransportRenamed rename) = rename
-
--- | Auxiliary data structure for collecting name binders. Used in 'nameBinderListOf'.
---
--- @since 0.2.0
-newtype WithNameBinderList r n l (o :: S) (o' :: S) = WithNameBinderList (NameBinderList l r -> NameBinderList n r)
-
--- | Empty list of name binders (identity).
---
--- @since 0.2.0
-idWithNameBinderList :: DExt o o' => WithNameBinderList r n n o o'
-idWithNameBinderList = WithNameBinderList id
-
--- | Concatenating lists of name binders (compose).
---
--- @since 0.2.0
-compWithNameBinderList
-  :: (DExt o o', DExt o' o'')
-  => WithNameBinderList r n i o o'
-  -> WithNameBinderList r i l o' o''
-  -> WithNameBinderList r n l o o''
-compWithNameBinderList (WithNameBinderList f) (WithNameBinderList g) =
-  WithNameBinderList (f . g)
-
--- | Collect the binders of a pattern with 'withPattern'. This is the default
--- of 'nameBinderListOf'.
---
--- @since 0.6.0
-{-# INLINE nameBinderListOfViaWithPattern #-}
-nameBinderListOfViaWithPattern :: (CoSinkable binder) => binder n l -> NameBinderList n l
-nameBinderListOfViaWithPattern pat = withPattern
-  (\_scope' binder k ->
-    unsafeAssertFresh binder $ \binder' ->
-      k (WithNameBinderList (NameBinderListCons binder)) binder')
-  idWithNameBinderList
-  -- Unlike 'compWithNameBinderList', this builds the rest of the list first,
-  -- so that no binder leaves a thunk behind.
-  (\(WithNameBinderList f) (WithNameBinderList g) -> WithNameBinderList (\rest -> f $! g rest))
-  emptyScope
-  pat
-  (\(WithNameBinderList f) _ _ -> f NameBinderListEmpty)
 
 instance CoSinkable NameBinder where
   type Payload NameBinder = NoPayload
@@ -2679,9 +2446,10 @@ instance CoSinkable NameBinder where
 
   nameBinderListOf binder = NameBinderListCons binder NameBinderListEmpty
 
-  withPattern withBinder _ _ scope binder cont =
-    withBinder scope binder $ \f binder' ->
-      cont f binder' (extendScope binder' scope)
+  withMappedPattern refresh extend _ _ scope env x cont =
+    refresh scope x $ \x' ->
+      cont (extend env x x') x' (extendScope x' scope)
+  {-# INLINE withMappedPattern #-}
 
 -- * Safe substitutions
 
@@ -3552,46 +3320,9 @@ instance (Bifunctor f, GSinkableK (Field x), GSinkableK (Field y)) => GSinkableK
 
 -- * Kind-polymorphic types with binders
 
--- ** Generic version of 'withPattern'
+-- ** Generic binder traversal
 
--- | Generic generalized processing of a pattern via 'GHasNameBinders'.
---
--- This can be used as a default implementation of 'withPattern'.
---
--- @since 0.3.0
-gunsafeWithPatternViaHasNameBinders
-  :: forall pattern f o n l r.
-      (Distinct o, GenericK pattern, GValidNameBinders pattern (RepK pattern), GHasNameBinders (RepK pattern))
-  => (forall x y z r'. Distinct z => Scope z -> NameBinder x y -> (forall z'. DExt z z' => f x y z z' -> NameBinder z z' -> r') -> r')
-  -- ^ Processing of a single 'NameBinder', this will be applied to each binder in a pattern.
-  -> (forall x z z'. DExt z z' => f x x z z')
-  -- ^ Result in case no binders are present. This can be seen as scope-indexed 'mempty'.
-  -> (forall x y y' z z' z''. (DExt z z', DExt z' z'') => f x y z z' -> f y y' z' z'' -> f x y' z z'')
-  -- ^ Composition of results for nested binders/patterns. This can be seen as scope-indexed 'mappend'.
-  -> Scope o
-  -- ^ Ambient scope.
-  -> pattern n l
-  -- ^ Pattern to process.
-  -> (forall o'. DExt o o' => f n l o o' -> pattern o o' -> Scope o' -> r)
-  -- ^ Continuation, accepting the result for the entire pattern, a (possibly refreshed) pattern, and the scope extended by that pattern.
-  -> r
-{-# INLINE gunsafeWithPatternViaHasNameBinders #-}
-gunsafeWithPatternViaHasNameBinders withBinder id_ comp_ scope pat cont =
-  withPattern withBinder id_ comp_ scope (unsafeNameBinderListFromRaw raw) $ \result binders scope' ->
-    cont result (gunsafeSetNameBinderList (unsafeCoerce pat) binders) scope' -- FIXME: safer version
-  where
-    -- The binders in the order of the pattern. 'NameBinders' is a set, so
-    -- going through it would put them back in ascending order of names.
-    raw = ggetNameBindersRaw (fromK @_ @pattern @(n :&&: l :&&: LoT0) pat)
-
--- | 'nameBinderListOf' through the generic representation, without a
--- traversal by 'withPattern'. It lists the binders in the order of the
--- generic 'withPattern' ('gunsafeWithPatternViaHasNameBinders'), so an
--- instance that takes the generic default of 'withPattern' can use it:
---
--- > instance CoSinkable MyPattern where
--- >   type Payload MyPattern = NoPayload
--- >   nameBinderListOf = gnameBinderListOf
+-- | The generic default for 'nameBinderListOf'.
 --
 -- @since 0.6.0
 gnameBinderListOf
@@ -3638,7 +3369,6 @@ class HasNameBinders f where
   -- has the same size. It can therefore crash at runtime.
   --
   -- You should probably not use this.
-  -- This is only used for 'gunsafeWithPatternViaHasNameBinders', which is then safe to use.
   --
   -- @since 0.3.0
   unsafeSetNameBinders :: f n l -> NameBinders n l' -> f n l'
