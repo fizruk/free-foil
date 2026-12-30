@@ -8,9 +8,6 @@
 -- | What the default 'Foil.unifyPatterns' ('Foil.gunifyPatterns') tells
 -- apart, and what 'Foil.unsafeUnifyPatternBinders' ignores when used on its
 -- own.
---
--- Since α-equivalence is defined in terms of 'Foil.unifyPatterns', these are also
--- statements about which terms the library considers α-equivalent.
 module Control.Monad.Foil.UnifiablePatternSpec (spec) where
 
 import           Test.Hspec
@@ -54,17 +51,16 @@ instance Foil.UnifiablePattern BinderPattern where
 
 -- | Do the two patterns unify, with or without a renaming?
 unifies
-  :: (Foil.UnifiablePattern pattern, Foil.Distinct n)
+  :: Foil.UnifiablePattern pattern
   => pattern n l -> pattern n r -> Bool
 unifies l r =
   case Foil.unifyPatterns l r of
     Foil.NotUnifiable -> False
     _                 -> True
 
--- | Do the two patterns unify with no renaming required? This is the observation
--- α-equivalence makes, phrased in the public API.
+-- | Do the binders already agree?
 unifiesWithoutRenaming
-  :: (Foil.UnifiablePattern pattern, Foil.Distinct n)
+  :: Foil.UnifiablePattern pattern
   => pattern n l -> pattern n r -> Bool
 unifiesWithoutRenaming l r =
   case Foil.unifyPatterns l r of
@@ -81,13 +77,15 @@ withThreeBinders
   -> r
 withThreeBinders cont =
   Foil.withFresh Foil.emptyScope $ \x ->
-    case Foil.assertDistinct x of
-      Foil.Distinct ->
-        Foil.withFresh (Foil.extendScope x Foil.emptyScope) $ \y ->
-          case Foil.assertDistinct y of
-            Foil.Distinct ->
-              Foil.withFresh (Foil.extendScope y (Foil.extendScope x Foil.emptyScope)) $ \z ->
-                cont x y z
+    Foil.withFresh (Foil.extendScope x Foil.emptyScope) $ \y ->
+      Foil.withFresh (Foil.extendScope y (Foil.extendScope x Foil.emptyScope)) $ \z ->
+        cont x y z
+
+-- Neither the prefix nor its extension comes with a distinctness witness.
+sameIn :: Foil.Scope n -> DemoPattern n l -> DemoPattern n r -> Bool
+sameIn scope p q = case Foil.unifyPatternsIn scope p q of
+  Foil.SameNameBinders{} -> True
+  _ -> False
 
 spec :: Spec
 spec = do
@@ -98,6 +96,13 @@ spec = do
 -- nesting, as well as binders.
 defaultSpec :: Spec
 defaultSpec = describe "the default unifyPatterns" $ do
+  it "compares a suffix in the scope of the first binder" $
+    withThreeBinders $ \x y _ -> do
+      let scope = Foil.extendScope x Foil.emptyScope
+      unifiesWithoutRenaming (DemoVar y) (DemoVar y) `shouldBe` True
+      sameIn scope (DemoVar y) (DemoVar y) `shouldBe` True
+      sameIn scope (DemoVar y) (DemoBox y) `shouldBe` False
+
   it "tells apart different constructors with equal binders" $
     Foil.withFresh Foil.emptyScope (\x ->
       unifies (DemoVar x) (DemoBox x))

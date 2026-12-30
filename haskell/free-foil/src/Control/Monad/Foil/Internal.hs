@@ -1046,13 +1046,13 @@ data UnifyNameBinders (pattern :: S -> S -> Type) n l r where
 --
 -- @since 0.0.3
 unifyNameBinders
-  :: forall i l r pattern. Distinct i
-  => NameBinder i l -- ^ Left pattern.
+  :: forall i l r pattern.
+     NameBinder i l -- ^ Left pattern.
   -> NameBinder i r -- ^ Right pattern.
   -> UnifyNameBinders pattern i l r
 unifyNameBinders l@(UnsafeNameBinder (UnsafeName i1)) r@(UnsafeNameBinder (UnsafeName i2))
-  | i1 == i2  = case assertDistinct l of
-      Distinct -> unsafeCoerce (SameNameBinders (nameBindersSingleton l))  -- equal names extend scopes equally
+  -- Equal ids extend the same scope equally, even when they shadow a name.
+  | i1 == i2  = unsafeCoerce (SameNameBinders (nameBindersSingleton l))
   | i1 < i2   = RenameRightNameBinder (nameBindersSingleton l) $ \(UnsafeNameBinder (UnsafeName i'')) ->
       if i'' == i2 then UnsafeNameBinder (UnsafeName i1) else UnsafeNameBinder (UnsafeName i'')
   | otherwise = RenameLeftNameBinder (nameBindersSingleton r) $ \(UnsafeNameBinder (UnsafeName i')) ->
@@ -1154,7 +1154,7 @@ unsafeOverrideBinderRenaming outer inner binder
 --
 -- @since 0.1.0
 andThenUnifyPatterns
-  :: (UnifiablePattern pattern, Distinct l, Distinct l')
+  :: UnifiablePattern pattern
   => UnifyNameBinders pattern n l l'    -- ^ Unifying action for some outer patterns.
   -> (pattern l r, pattern l' r')       -- ^ Two nested patterns (cannot be unified directly since they extend different scopes).
   -> UnifyNameBinders pattern n r r'
@@ -1168,8 +1168,7 @@ andThenUnifyPatterns u (l, r) = unsafeMergeUnifyBinders u (unifyPatterns (unsafe
 --
 -- @since 0.1.0
 andThenUnifyNameBinders
-  :: (UnifiablePattern pattern, Distinct l, Distinct l')
-  => UnifyNameBinders pattern n l l'    -- ^ Unifying action for some outer patterns.
+  :: UnifyNameBinders pattern n l l'    -- ^ Unifying action for some outer patterns.
   -> (NameBinder l r, NameBinder l' r') -- ^ Two nested binders (cannot be unified directly since they extend different scopes).
   -> UnifyNameBinders pattern n r r'
 andThenUnifyNameBinders u (l, r) =
@@ -1184,8 +1183,8 @@ andThenUnifyNameBinders u (l, r) =
 --
 -- @since 0.5.0
 unifyNameBindersTowardsLarger
-  :: forall i l r pattern. Distinct i
-  => NameBinder i l -- ^ Left pattern.
+  :: forall i l r pattern.
+     NameBinder i l -- ^ Left pattern.
   -> NameBinder i r -- ^ Right pattern.
   -> UnifyNameBinders pattern i l r
 unifyNameBindersTowardsLarger l@(UnsafeNameBinder (UnsafeName i1)) r@(UnsafeNameBinder (UnsafeName i2))
@@ -1431,9 +1430,12 @@ instance UnifiablePattern U2 where
 -- @since 0.0.1
 class CoSinkable pattern => UnifiablePattern pattern where
   -- | Unify two patterns and decide which binders need to be renamed.
+  -- Both methods inspect stored patterns. Matching @x₀@ with @x₀@ gives
+  -- 'SameNameBinders' even when the scope already contains id 0.
+  -- Check freshness separately before weakening under the binder.
   --
   -- @since 0.1.0
-  unifyPatterns :: Distinct n => pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
+  unifyPatterns :: pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
 
   -- | The default implementation is 'gunifyPatterns'. Two patterns unify when
   -- they consist of the same constructors, nested in the same way, and their
@@ -1449,7 +1451,7 @@ class CoSinkable pattern => UnifiablePattern pattern where
   -- 'unifyPatternsIn' for unification and 'matchUnder' for comparison
   -- under enclosing binders.
   default unifyPatterns
-    :: (GenericK pattern, GUnifiablePattern (RepK pattern), Distinct n)
+    :: (GenericK pattern, GUnifiablePattern (RepK pattern))
     => pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
   unifyPatterns = gunifyPatterns
 
@@ -1471,14 +1473,14 @@ class CoSinkable pattern => UnifiablePattern pattern where
   -- 'unsafeEqPattern' and any caller without a scope will get, and it may be
   -- more permissive than this one, never less.
   unifyPatternsIn
-    :: Distinct n
-    => Scope n -> pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
+    :: Scope n -> pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
   unifyPatternsIn _scope = unifyPatterns
 
 -- | Two lists unify when they have the same length. Their binders are paired
 -- by position, and the binders of the right list are renamed to those of the
--- left one, all at once. Since the left binders are distinct, no two positions
--- get the same name.
+-- left one, all at once. A renaming by id can distinguish all positions
+-- only when the binders have distinct ids. Use 'withCommonNames' to open
+-- patterns with repeated ids in a fresh scope.
 instance UnifiablePattern NameBinderList where
   unifyPatterns l r
     -- Reached through 'unsafeUnifyPatternBinders' for patterns that bind different
@@ -1722,7 +1724,7 @@ instance UnifiablePattern NameBinder where
 -- instead of direct equality.
 --
 -- @since 0.1.0
-unsafeEqPattern :: (UnifiablePattern pattern, Distinct n) => pattern n l -> pattern n' l' -> Bool
+unsafeEqPattern :: UnifiablePattern pattern => pattern n l -> pattern n' l' -> Bool
 unsafeEqPattern l r =
   case unifyPatterns l (unsafeCoerce r) of
     SameNameBinders{} -> True
@@ -1742,7 +1744,7 @@ unsafeEqPattern l r =
 -- @since 0.5.0
 {-# INLINABLE unsafeUnifyPatternBinders #-}
 unsafeUnifyPatternBinders
-  :: (CoSinkable pattern, Distinct n)
+  :: CoSinkable pattern
   => pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
 unsafeUnifyPatternBinders l r = coerce (unifyPatterns (nameBinderListOf l) (nameBinderListOf r))
 
@@ -1755,7 +1757,7 @@ unsafeUnifiablePatterns
   :: forall pattern n l n' r. UnifiablePattern pattern
   => pattern n l -> pattern n' r -> Bool
 unsafeUnifiablePatterns l r =
-  case unifyPatterns @pattern @VoidS (unsafeCoerce l) (unsafeCoerce r) of
+  case unifyPatterns l (unsafeCoerce r) of
     NotUnifiable -> False
     _            -> True
 
@@ -1778,7 +1780,7 @@ unsafeUnifiablePatterns l r =
 -- @since 0.5.0
 gunifyPatterns
   :: forall pattern n l r.
-     (GenericK pattern, GUnifiablePattern (RepK pattern), CoSinkable pattern, Distinct n)
+     (GenericK pattern, GUnifiablePattern (RepK pattern), CoSinkable pattern)
   => pattern n l -> pattern n r -> UnifyNameBinders pattern n l r
 gunifyPatterns l r
   | gsamePatternShape (fromK @_ @pattern @(n :&&: l :&&: LoT0) l)

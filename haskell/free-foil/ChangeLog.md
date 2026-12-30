@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `unifyPatterns` and `unifyPatternsIn` can inspect stored patterns without `Distinct`. Handwritten instances can no longer assume a distinct outer scope. Compare fields with `alphaEquivUnder identity` in a common scope. Before weakening under a binder, check its freshness with `classifyBinder` or open it with `withOpenedBinder`.
 - Replace `withPattern` with `withMappedPattern`. Previously, rebuilding `(x : a)` in an unrelated scope could leave `a` out of scope. Supply a map for the free names and an action on fields. For patterns of names, `withOpenedNames` refreshes the binders and extends substitutions. Handwritten `CoSinkable` instances without generic defaults also need `nameBinderListOf`.
 - `verbatimTransport` now has type `PatternTransport n n`. Use `sink verbatimTransport` for a distinct extension or `renamingTransport rename` for an explicit map. `transportUnderBinder` requires `DExt` for the output binder and `transportPayload` requires `Sinkable` for the field type.
 - `sinkabilityProof`, `coSinkabilityProof`, `sinkabilityProof2`, `extendRenaming`, and `extendRenamingNameBinder` now take a `Weakening n l` in place of a function `Name n -> Name l`. A copied binder can shadow a name in the target scope, so these operations cannot implement arbitrary renamings.
