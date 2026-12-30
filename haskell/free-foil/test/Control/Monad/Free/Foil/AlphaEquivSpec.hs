@@ -21,6 +21,7 @@
 module Control.Monad.Free.Foil.AlphaEquivSpec (spec) where
 
 import           Data.Bifunctor.TH
+import qualified Data.IntMap.Strict          as IntMap
 import           Data.Maybe                  (fromMaybe)
 import           Test.Hspec
 import           Test.Hspec.QuickCheck       (prop)
@@ -212,6 +213,36 @@ spec = do
     it "agrees with the binding positions for all 144 pairs" $
       [alphaEquiv Foil.emptyScope a b | (a, _) <- terms, (b, _) <- terms]
         `shouldBe` [x == y | (_, x) <- terms, (_, y) <- terms]
+
+  describe "comparison under outer binders" $ do
+    it "uses the supplied pairing in a field, including through the level-map entry points" $
+      withTwoNames $ \scope x y -> do
+        let a = annId scope x
+            b = annId scope y
+            i = Foil.nameId x
+            j = Foil.nameId y
+            left = IntMap.singleton i 0
+            right = IntMap.singleton j 0
+        alphaEquiv scope a b `shouldBe` False
+        bindPairs 0 mempty mempty [(i,j)] scope a b `shouldBe` True
+        alphaEquivEnv 1 left right scope a b `shouldBe` True
+        case (a,b) of
+          (Node (Lam l), Node (Lam r)) ->
+            alphaEquivScopedEnv 1 left right scope l r `shouldBe` True
+          _ -> expectationFailure "expected two abstractions"
+
+    it "leaves the partner of a shadowed name unmatched" $
+      Foil.withFresh Foil.emptyScope $ \x ->
+        Foil.withFreshIn (Foil.NameRange 1 1) Foil.emptyScope $ \y ->
+          let c = Foil.pairBinders Foil.identity x y
+           in Foil.withFresh (Foil.extendScope y Foil.emptyScope) $ \z ->
+                case Foil.sink (plainChain 1) of
+                  Node (Lam (ScopedAST u _)) -> do
+                    let d = Foil.pairBinders c u z
+                    Foil.correspond d (Foil.nameOf u) (Foil.sink (Foil.nameOf y)) `shouldBe` False
+                    Foil.correspond d (Foil.nameOf u) (Foil.nameOf z) `shouldBe` True
+                    Foil.correspond c (Foil.nameOf x) (Foil.nameOf y) `shouldBe` True
+                  _ -> expectationFailure "expected an abstraction"
 
   describe "the rename path" $ do
     it "accepts the shifted chain (every binder differs)" $ do
