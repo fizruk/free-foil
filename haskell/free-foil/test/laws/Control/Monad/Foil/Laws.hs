@@ -7,15 +7,10 @@
 -- | Generators and laws for the foil: scopes, renamings between them, and
 -- the laws of 'Sinkable', 'CoSinkable' and 'UnifiablePattern'.
 --
--- 'Sinkable' @e@ is read as a functor from scopes to sets, with
--- 'sinkabilityProof' its action on renamings. 'coSinkabilityProof' lifts a
--- renaming of the outer scope of a pattern to its inner scope,
--- functorially. Both methods are typing witnesses for 'sink' (Maclaurin,
--- Radul and Paszke, "The Foil", §3.3 and §3.5), and the instances for
--- binders extend a renaming by a coercion, which is right on inclusions
--- only. So renamings come in three classes (inclusions, injections and
--- arbitrary functions), and a law that holds on inclusions only is pinned
--- as failing by design on the other two.
+-- 'sinkabilityProof' acts on weakenings and 'coSinkabilityProof' lifts
+-- them under patterns (Maclaurin, Radul, and Paszke, "The Foil", §§3.3
+-- and 3.5). The operational renaming laws also cover injections and
+-- arbitrary functions.
 --
 -- The generators are scope-safe by construction. Scopes grow from the empty
 -- scope through 'withRefreshed', and a binder shadows a name of the scope
@@ -60,11 +55,12 @@ module Control.Monad.Foil.Laws (
   genInjection,
   RenamingClass (..),
   allRenamingClasses,
-  Includes (..),
+  Extensions (..),
   Chain' (..),
   Chain (..),
   genChain,
   showChain,
+  showExtensions,
   -- * Laws of 'Sinkable'
   SinkableLaws (..),
   sinkableLaws,
@@ -89,7 +85,6 @@ module Control.Monad.Foil.Laws (
   -- * Running laws
   Verdict (..),
   law,
-  extensionByCoercion,
 ) where
 
 import           Control.Monad               (forM_)
@@ -321,18 +316,16 @@ data RenamingClass
 allRenamingClasses :: [RenamingClass]
 allRenamingClasses = [minBound .. maxBound]
 
--- | Evidence that the second scope extends the first.
-data Includes (n :: S) (l :: S) where
-  Includes :: DExt n l => Includes n l
+-- | Two successive extensions and their weakenings.
+data Extensions n where
+  Extensions :: (DExt n l, DExt l k)
+             => Ctx n -> Ctx l -> Ctx k -> Weakening n l -> Weakening l k -> Extensions n
 
--- | Three scopes and two composable renamings between them, of one class,
--- starting at scope @n@. For 'Inclusions' each scope extends the previous
--- one, and the evidence for the first step is kept.
+-- | Three scopes and two composable renamings of the given class.
 data Chain' (n :: S) where
   Chain'
     :: Ctx n -> Ctx l -> Ctx k
     -> Renaming n l -> Renaming l k
-    -> Maybe (Includes n l)
     -> Chain' n
 
 -- | A 'Chain'' starting at an unknown scope.
@@ -344,23 +337,28 @@ genChain :: RenamingClass -> Gen Chain
 genChain cls = do
   SomeCtx n <- genCtx
   case cls of
-    Inclusions -> withCtx n $ \_ -> do
-      k1 <- chooseInt (0, 2)
-      k2 <- chooseInt (0, 2)
-      extendBy k1 n $ \l -> extendBy k2 l $ \k ->
-        pure (Chain (Chain' n l k (inclusionRenaming n) (inclusionRenaming l) (Just Includes)))
+    Inclusions -> do
+      Extensions _ l k _ _ <- genExtensions n
+      pure (Chain (Chain' n l k (inclusionRenaming n) (inclusionRenaming l)))
     Injections -> do
       SomeCtx l <- genCtxAtLeast (length (ctxNames n))
       SomeCtx k <- genCtxAtLeast (length (ctxNames l))
       f <- genInjection n l
       g <- genInjection l k
-      pure (Chain (Chain' n l k f g Nothing))
+      pure (Chain (Chain' n l k f g))
     Functions -> do
       SomeCtx l <- genCtxAtLeast (min 1 (length (ctxNames n)))
       SomeCtx k <- genCtxAtLeast (min 1 (length (ctxNames l)))
       f <- genFunction n l
       g <- genFunction l k
-      pure (Chain (Chain' n l k f g Nothing))
+      pure (Chain (Chain' n l k f g))
+
+genExtensions :: Ctx n -> Gen (Extensions n)
+genExtensions n = withCtx n $ \_ -> do
+  k1 <- chooseInt (0, 2)
+  k2 <- chooseInt (0, 2)
+  extendBy k1 n $ \l -> extendBy k2 l $ \k ->
+    pure (Extensions n l k weakening weakening)
   where
     -- 'extendCtxBy' with the inclusion visible to the continuation.
     extendBy :: Distinct n => Int -> Ctx n -> (forall l. DExt n l => Ctx l -> Gen r) -> Gen r
@@ -374,21 +372,25 @@ genChain cls = do
 
 -- | Show the scopes and renamings of a chain.
 showChain :: Chain' n -> String
-showChain (Chain' n l k f g _) = unlines
+showChain (Chain' n l k f g) = unlines
   [ "n = " <> showCtx n, "l = " <> showCtx l, "k = " <> showCtx k
   , "f : n → l = " <> show f, "g : l → k = " <> show g ]
+
+showExtensions :: Extensions n -> String
+showExtensions (Extensions n l k _ _) = unlines
+  [ "n = " <> showCtx n, "l = " <> showCtx l, "k = " <> showCtx k ]
 
 -- * Laws of 'Sinkable'
 
 -- | The laws of a 'Sinkable' type @e@, read as a functor from scopes to
 -- sets. The equality is a parameter, since for terms it is α-equivalence.
 data SinkableLaws e = SinkableLaws
-  { -- | @sinkabilityProof id = id@.
+  { -- | @sinkabilityProof identityWeakening = id@.
     sinkIdentity    :: forall n. Ctx n -> e n -> Property
-    -- | @sinkabilityProof (g . f) = sinkabilityProof g . sinkabilityProof f@.
-  , sinkComposition :: forall n l k. Ctx k -> Renaming n l -> Renaming l k -> e n -> Property
-    -- | On an inclusion, @sinkabilityProof sink = sink@.
-  , sinkInclusion   :: forall n l. Includes n l -> Ctx l -> e n -> Property
+    -- | @sinkabilityProof (composeWeakening f g) = sinkabilityProof g . sinkabilityProof f@.
+  , sinkComposition :: forall n l k. Ctx k -> Weakening n l -> Weakening l k -> e n -> Property
+    -- | On an inclusion, @sinkabilityProof weakening = sink@.
+  , sinkInclusion   :: forall n l. DExt n l => Ctx l -> e n -> Property
   }
 
 -- | The laws, for a given equality and printer.
@@ -399,18 +401,18 @@ sinkableLaws
   -> SinkableLaws e
 sinkableLaws eq showE = SinkableLaws
   { sinkIdentity = \ctx t ->
-      let lhs = sinkabilityProof id t
-       in counterexample ("sinkabilityProof id t = " <> showE lhs) (eq ctx lhs t)
+      let lhs = sinkabilityProof identityWeakening t
+       in counterexample ("sinkabilityProof identityWeakening t = " <> showE lhs) (eq ctx lhs t)
   , sinkComposition = \ctxK f g t ->
-      let lhs = sinkabilityProof (rename g . rename f) t
-          rhs = sinkabilityProof (rename g) (sinkabilityProof (rename f) t)
-       in counterexample ("sinkabilityProof (g . f) t = " <> showE lhs) $
+      let lhs = sinkabilityProof (composeWeakening f g) t
+          rhs = sinkabilityProof g (sinkabilityProof f t)
+       in counterexample ("sinkabilityProof (composeWeakening f g) t = " <> showE lhs) $
             counterexample ("sinkabilityProof g (sinkabilityProof f t) = " <> showE rhs) $
               eq ctxK lhs rhs
-  , sinkInclusion = \Includes ctxL t ->
-      let lhs = sinkabilityProof sink t
+  , sinkInclusion = \ctxL t ->
+      let lhs = sinkabilityProof weakening t
           rhs = sink t
-       in counterexample ("sinkabilityProof sink t = " <> showE lhs) $
+       in counterexample ("sinkabilityProof weakening t = " <> showE lhs) $
             counterexample ("sink t = " <> showE rhs) $
               eq ctxL lhs rhs
   }
@@ -421,17 +423,14 @@ data SinkLaw = SinkIdentity | SinkComposition | SinkInclusion
 
 -- | A value in the first scope of a chain.
 data SinkCase e where
-  SinkCase :: Chain' n -> e n -> SinkCase e
+  SinkCase :: Extensions n -> e n -> SinkCase e
 
--- | A chain of the given class with a value in its first scope.
-genSinkCase :: (forall n. Ctx n -> Gen (e n)) -> RenamingClass -> Gen (SinkCase e)
-genSinkCase genE cls = do
-  Chain chain@(Chain' n _ _ _ _ _) <- genChain cls
-  SinkCase chain <$> genE n
+genSinkCase :: (forall n. Ctx n -> Gen (e n)) -> Gen (SinkCase e)
+genSinkCase genE = do
+  SomeCtx n <- genCtx
+  SinkCase <$> genExtensions n <*> genE n
 
--- | The laws of 'Sinkable' for one type: the identity law once, and the
--- composition law along each class of renamings. The inclusion law is
--- checked along inclusions only.
+-- | Identity, composition, and agreement with 'sink'.
 sinkableSpec
   :: Sinkable e
   => (forall n. Ctx n -> e n -> e n -> Bool)   -- ^ Equality.
@@ -442,52 +441,48 @@ sinkableSpec
   -> Spec
 sinkableSpec eq showE genE shrinkE verdict = do
   let laws = sinkableLaws eq showE
-      cases cls = forAllShrinkShow (genSinkCase genE cls) shrinkCase showCase
+      cases = forAllShrinkShow (genSinkCase genE) shrinkCase showCase
       shrinkCase (SinkCase chain t) = map (SinkCase chain) (shrinkE t)
-      showCase (SinkCase chain t) = showChain chain <> "t = " <> showE t
+      showCase (SinkCase chain t) = showExtensions chain <> "t = " <> showE t
   law (verdict Inclusions SinkIdentity) (show SinkIdentity) $
-    cases Inclusions $ \(SinkCase (Chain' n _ _ _ _ _) t) -> sinkIdentity laws n t
-  forM_ allRenamingClasses $ \cls -> describe ("along " <> show cls) $ do
-    law (verdict cls SinkComposition) (show SinkComposition) $
-      cases cls $ \(SinkCase (Chain' _ _ k f g _) t) -> sinkComposition laws k f g t
-    case cls of
-      Inclusions -> law (verdict cls SinkInclusion) (show SinkInclusion) $
-        cases cls $ \(SinkCase (Chain' _ l _ _ _ incl) t) -> case incl of
-          Just evidence -> sinkInclusion laws evidence l t
-          Nothing       -> property Discard
-      _ -> pure ()
+    cases $ \(SinkCase (Extensions n _ _ _ _) t) -> sinkIdentity laws n t
+  law (verdict Inclusions SinkComposition) (show SinkComposition) $
+    cases $ \(SinkCase (Extensions _ _ k f g) t) -> sinkComposition laws k f g t
+  law (verdict Inclusions SinkInclusion) (show SinkInclusion) $
+    cases $ \(SinkCase (Extensions _ l _ _ _) t) -> sinkInclusion laws l t
 
 -- * Laws of 'CoSinkable'
 
 -- | A pattern out of the first scope of a chain.
 data PatternCase p where
-  PatternCase :: DExt n i => Chain' n -> p n i -> PatternCase p
+  PatternCase :: DExt n i => Extensions n -> p n i -> PatternCase p
 
 -- | Show a 'PatternCase'.
 showPatternCase :: PatternNames p -> PatternCase p -> String
-showPatternCase names (PatternCase chain p) = showChain chain <> "p : n → i = " <> showPatternWith names p
+showPatternCase names (PatternCase chain p) = showExtensions chain <> "p : n → i = " <> showPatternWith names p
 
--- | A chain of the given class with a pattern out of its first scope.
-genPatternCase :: GenPattern p -> RenamingClass -> Gen (PatternCase p)
-genPatternCase genPat cls = do
-  Chain chain@(Chain' n _ _ _ _ _) <- genChain cls
+-- | Two extensions with a pattern out of its first scope.
+genPatternCase :: GenPattern p -> Gen (PatternCase p)
+genPatternCase genPat = do
+  SomeCtx n <- genCtx
+  chain <- genExtensions n
   PatIn pat <- genPat n
   pure (PatternCase chain pat)
 
 -- | The laws of 'coSinkabilityProof', for a pattern @p : n → i@ and the
--- renamings @f : n → l@ and @g : l → k@ of a 'PatternCase'. Write
+-- weakenings @f : n → l@ and @g : l → k@ of a 'PatternCase'. Write
 -- @(f', p')@ for the result of @coSinkabilityProof f p@: the extended
--- renaming @f' : i → i'@ and the pushed pattern @p' : l → i'@.
+-- weakening @f' : i → i'@ and the pushed pattern @p' : l → i'@.
 data CoSinkableLaws p = CoSinkableLaws
   { -- | Pushing along the identity changes nothing: @p' = p@ and @f' = id@.
     coSinkIdentity    :: PatternCase p -> Property
     -- | Pushing along @g . f@ is pushing along @f@ and then along @g@: the
-    -- pushed patterns agree and the extended renamings compose.
+    -- pushed patterns agree and the extended weakenings compose.
   , coSinkComposition :: PatternCase p -> Property
-    -- | The extended renaming extends @f@: @f' (sink x) = f x@ for every
+    -- | The extended weakening extends @f@: @f' (sink x) = f x@ for every
     -- name @x@ of @n@.
   , coSinkExtension   :: PatternCase p -> Property
-    -- | The extended renaming sends the binders of @p@ to the binders of
+    -- | The extended weakening sends the binders of @p@ to the binders of
     -- @p'@, in order.
   , coSinkBinders     :: PatternCase p -> Property
   }
@@ -497,33 +492,33 @@ data CoSinkableLaws p = CoSinkableLaws
 -- binders of a pattern are listed by the given function.
 coSinkableLaws :: CoSinkable p => PatternNames p -> CoSinkableLaws p
 coSinkableLaws binders = CoSinkableLaws
-  { coSinkIdentity = \(PatternCase (Chain' n _ _ _ _ _) p) ->
-      coSinkabilityProof id p $ \f' p' ->
+  { coSinkIdentity = \(PatternCase (Extensions n _ _ _ _) p) ->
+      coSinkabilityProof identityWeakening p $ \f' p' ->
         let xs = namesUnder n p
          in counterexample ("pushed pattern p' = " <> showPatternWith binders p') $
-              counterexample ("f' on i = " <> showOn f' xs) $
+              counterexample ("f' on i = " <> showOn (weakenName f') xs) $
                 binders p' === binders p
-                  .&&. map (nameId . f') xs === map nameId xs
-  , coSinkComposition = \(PatternCase (Chain' n _ _ f g _) p) ->
-      coSinkabilityProof (rename g . rename f) p $ \h q ->
-        coSinkabilityProof (rename f) p $ \f' p' ->
-          coSinkabilityProof (rename g) p' $ \g' p'' ->
+                  .&&. map (nameId . weakenName f') xs === map nameId xs
+  , coSinkComposition = \(PatternCase (Extensions n _ _ f g) p) ->
+      coSinkabilityProof (composeWeakening f g) p $ \h q ->
+        coSinkabilityProof f p $ \f' p' ->
+          coSinkabilityProof g p' $ \g' p'' ->
             let xs = namesUnder n p
              in counterexample ("pushed along g . f: " <> showPatternWith binders q) $
                   counterexample ("pushed along f, then g: " <> showPatternWith binders p'') $
-                    counterexample ("(g . f)' on i = " <> showOn h xs) $
-                      counterexample ("g' . f' on i = " <> showOn (g' . f') xs) $
+                    counterexample ("(g . f)' on i = " <> showOn (weakenName h) xs) $
+                      counterexample ("g' . f' on i = " <> showOn (weakenName g' . weakenName f') xs) $
                         binders q === binders p''
-                          .&&. map (nameId . h) xs === map (nameId . g' . f') xs
-  , coSinkExtension = \(PatternCase (Chain' n _ _ f _ _) p) ->
-      coSinkabilityProof (rename f) p $ \f' _p' ->
+                          .&&. map (nameId . weakenName h) xs === map (nameId . weakenName g' . weakenName f') xs
+  , coSinkExtension = \(PatternCase (Extensions n _ _ f _) p) ->
+      coSinkabilityProof f p $ \f' _p' ->
         let outer = ctxNames n
-         in counterexample ("f' on n = " <> showOn (f' . sink) outer) $
-              map (nameId . f' . sink) outer === map (nameId . rename f) outer
-  , coSinkBinders = \(PatternCase (Chain' _ _ _ f _ _) p) ->
-      coSinkabilityProof (rename f) p $ \f' p' ->
+         in counterexample ("f' on n = " <> showOn (weakenName f' . sink) outer) $
+              map (nameId . weakenName f' . sink) outer === map (nameId . weakenName f) outer
+  , coSinkBinders = \(PatternCase (Extensions _ _ _ f _) p) ->
+      coSinkabilityProof f p $ \f' p' ->
         counterexample ("pushed pattern p' = " <> showPatternWith binders p') $
-          map (nameId . f' . UnsafeName) (binders p) === binders p'
+          map (nameId . weakenName f' . UnsafeName) (binders p) === binders p'
   }
   where
     -- The names of the scope a pattern extends to: the outer ones, then
@@ -560,7 +555,7 @@ nameBinderListOfLaw p =
 -- order supplied. Refreshing just the first binder of [0,1] in {0,3}
 -- gives [4,1], which a set would enumerate as [1,4].
 rebuiltOrderLaw :: CoSinkable p => PatternCase p -> Property
-rebuiltOrderLaw (PatternCase (Chain' _ _ target _ _ _) pat) =
+rebuiltOrderLaw (PatternCase (Extensions _ _ target _ _) pat) =
   withCtx target $ \scope -> withPattern
     (\s b k -> withRefreshed s (nameOf b) $ \b' ->
         k (RawNames (nameId (nameOf b') :)) b')
@@ -571,24 +566,18 @@ rebuiltOrderLaw (PatternCase (Chain' _ _ target _ _ _) pat) =
     (\(RawNames f) pat' _ -> counterexample "supplied binders on the left, rebuilt on the right" $
         f [] === patternRawNames pat')
 
--- | All laws of 'coSinkabilityProof' for a pattern type, along each class
--- of renamings, and the order of traversal, enumeration, and rebuilding.
-coSinkableSpec
-  :: CoSinkable p
-  => PatternNames p -> GenPattern p -> (RenamingClass -> CoSinkLaw -> Verdict) -> Spec
-coSinkableSpec binders genPat verdict = do
-  law (verdict Inclusions WithPatternOrder) "withPattern visits binders in the order of the pattern" $
-    forAllShow (genPatternCase genPat Inclusions) (showPatternCase binders) $
-      \(PatternCase _ p) -> withPatternOrderLaw binders p
-  law (verdict Inclusions NameBinderListOfOrder) "nameBinderListOf lists the binders in the order of withPattern" $
-    forAllShow (genPatternCase genPat Inclusions) (showPatternCase binders) $
-      \(PatternCase _ p) -> nameBinderListOfLaw p
-  law (verdict Inclusions RebuiltOrder) "withPattern preserves the order of replacement binders" $
-    forAllShow (genPatternCase genPat Inclusions) (showPatternCase binders) rebuiltOrderLaw
-  forM_ allRenamingClasses $ \cls -> describe ("along " <> show cls) $
-    forM_ [CoSinkIdentity, CoSinkComposition, CoSinkExtension, CoSinkBinders] $ \name ->
-      law (verdict cls name) (show name) $
-        forAllShow (genPatternCase genPat cls) (showPatternCase binders) (lawOf name)
+-- | Weakening and the traversal order of patterns.
+coSinkableSpec :: CoSinkable p => PatternNames p -> GenPattern p -> Spec
+coSinkableSpec binders genPat = do
+  let cases = forAllShow (genPatternCase genPat) (showPatternCase binders)
+  law Holds "withPattern visits binders in the order of the pattern" $
+    cases (lawOf WithPatternOrder)
+  law Holds "nameBinderListOf lists the binders in the order of withPattern" $
+    cases (lawOf NameBinderListOfOrder)
+  law Holds "withPattern preserves the order of replacement binders" $
+    cases (lawOf RebuiltOrder)
+  forM_ [CoSinkIdentity, CoSinkComposition, CoSinkExtension, CoSinkBinders] $ \name ->
+    law Holds (show name) (cases (lawOf name))
   where
     laws = coSinkableLaws binders
     lawOf CoSinkIdentity    = coSinkIdentity laws
@@ -672,15 +661,6 @@ data Verdict
     -- Some counterexamples are rare, so the search runs up to 50000 cases
     -- and stops at the first.
   | ByDesign String
-
--- | The verdicts for a pattern type whose 'coSinkabilityProof' returns a
--- coercion as the extended renaming, as those of 'NameBinder' and
--- 'NameBinderList' do. Such a renaming extends @f@ only on inclusions.
-extensionByCoercion :: RenamingClass -> CoSinkLaw -> Verdict
-extensionByCoercion Inclusions _ = Holds
-extensionByCoercion _ CoSinkExtension = ByDesign
-  "the extended renaming is a coercion, so it extends inclusions only"
-extensionByCoercion _ _ = Holds
 
 -- | Check a law on at least 1000 cases, or check that a law that fails by
 -- design still fails.

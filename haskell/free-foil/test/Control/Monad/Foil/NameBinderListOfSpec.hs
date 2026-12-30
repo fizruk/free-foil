@@ -68,15 +68,15 @@ instance Foil.CoSinkable GenericPattern where
 spec :: Spec
 spec = do
   describe "a pattern from mkCoSinkableFoilPattern" $
-    coSinkableSpec rawPatternNames genRawPattern extensionByCoercion
+    coSinkableSpec rawPatternNames genRawPattern
   describe "a pattern from deriveCoSinkable" $
-    coSinkableSpec derivedPatternNames genDerivedPattern extensionByCoercion
+    coSinkableSpec derivedPatternNames genDerivedPattern
   describe "a pattern with two binders and a payload, from deriveCoSinkable" $
-    coSinkableSpec twoPatternNames genTwoPattern extensionByCoercion
+    coSinkableSpec twoPatternNames genTwoPattern
   describe "a pattern with the generic defaults" $ do
-    coSinkableSpec genericPatternNames genGenericPattern extensionByCoercion
+    coSinkableSpec genericPatternNames genGenericPattern
     it "gnameBinderListOf lists the binders in the order of withPattern" $
-      forAllShow (genPatternCase genGenericPattern Inclusions) (showPatternCase genericPatternNames) $
+      forAllShow (genPatternCase genGenericPattern) (showPatternCase genericPatternNames) $
         \(PatternCase _ p) ->
           nameBinderListNames (Foil.gnameBinderListOf p) === patternRawNames p
 

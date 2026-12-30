@@ -17,13 +17,9 @@ spec = do
     let sg = exprSyntax genNameBinder nameBinderNames
     describe "α-equivalence" $ alphaSpec sg (const Holds)
     describe "relative monad" $ relMonadSpec sg (\_ _ -> Holds)
-    describe "functor" $ functorSpec sg (\_ _ -> Holds) functorVerdict
+    describe "functor" $ functorSpec sg (\_ _ -> Holds) (\_ _ -> Holds)
   describe "λ-calculus with NameBinderList" $ do
     let sg = exprSyntax genNameBinderList nameBinderListNames
     describe "α-equivalence" $ alphaSpec sg (const Holds)
     describe "relative monad" $ relMonadSpec sg (\_ _ -> Holds)
-    describe "functor" $ functorSpec sg (\_ _ -> Holds) functorVerdict
-  where
-    -- 'liftRM' is lawful; 'sinkabilityProof' agrees with it on inclusions.
-    functorVerdict cls SinkAgreesWithLiftRM = sinkAgreesOnInclusions cls
-    functorVerdict _   _                    = Holds
+    describe "functor" $ functorSpec sg (\_ _ -> Holds) (\_ _ -> Holds)

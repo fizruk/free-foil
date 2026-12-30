@@ -65,9 +65,9 @@ spec = do
               ]
 
   describe "CoSinkable" $ do
-    describe "NameBinder" $ coSinkableSpec nameBinderNames genNameBinder extensionByCoercion
-    describe "NameBinderList" $ coSinkableSpec nameBinderListNames genNameBinderList extensionByCoercion
-    describe "U2" $ coSinkableSpec (const []) genU2 (\_ _ -> Holds)
+    describe "NameBinder" $ coSinkableSpec nameBinderNames genNameBinder
+    describe "NameBinderList" $ coSinkableSpec nameBinderListNames genNameBinderList
+    describe "U2" $ coSinkableSpec (const []) genU2
 
   describe "UnifiablePattern" $ do
     describe "NameBinder" $ unifyPatternsSpec nameBinderNames genNameBinderPair Holds

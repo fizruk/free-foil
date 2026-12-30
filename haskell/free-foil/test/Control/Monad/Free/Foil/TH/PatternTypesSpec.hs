@@ -40,7 +40,7 @@ spec = do
     it "is as strict as its binder" $
       evaluate (FFPatternVar undefined) `shouldThrow` anyErrorCall
     describe "CoSinkable (generated)" $
-      coSinkableSpec namesOfP genP extensionByCoercion
+      coSinkableSpec namesOfP genP
     describe "UnifiablePattern (GenericK default)" $
       unifyPatternsSpec namesOfP genPPair Holds
     it "gives its binder to getNameBinders (HasNameBinders, GenericK default)" $
@@ -61,7 +61,7 @@ spec = do
     it "is a newtype" $
       $(declarationOf ''FFNPattern) `shouldBe` ("newtype", [("FFNPatternWrap", [""])])
     describe "CoSinkable (generated)" $
-      coSinkableSpec (namesOfM . unwrapN) genN extensionByCoercion
+      coSinkableSpec (namesOfM . unwrapN) genN
     describe "UnifiablePattern (GenericK default)" $
       unifyPatternsSpec (namesOfM . unwrapN) genNPair Holds
     it "round-trips through Binary (deriveBinaryPattern)" $
@@ -77,7 +77,7 @@ spec = do
           , ("FFMPatternVar", [""])
           , ("FFMPatternPair", ["", ""]) ])
     describe "CoSinkable (generated)" $
-      coSinkableSpec namesOfM genM extensionByCoercion
+      coSinkableSpec namesOfM genM
     describe "UnifiablePattern (GenericK default)" $
       unifyPatternsSpec namesOfM genMPair Holds
     it "round-trips through Binary (deriveBinaryPattern)" $
@@ -101,7 +101,7 @@ spec = do
     it "is data" $
       $(declarationOf ''FFAPattern) `shouldBe` ("data", [("FFAPatternVar", ["", ""])])
     describe "CoSinkable (generated)" $
-      coSinkableSpec namesOfA genA extensionByCoercion
+      coSinkableSpec namesOfA genA
     describe "UnifiablePattern (GenericK default)" $
       unifyPatternsSpec namesOfA genAPair Holds
     it "round-trips through Binary (deriveBinaryPattern)" $

@@ -63,9 +63,7 @@ mkInstancesFoil termT nameT scopeT patternT = do
 
         go _i _rename' p [] = p
         go i rename' p ((_bang, PeelConT tyName _tyParams) : conParams)
-          | tyName == nameT =
-              go (i + 1) rename' (AppE p (AppE (VarE rename) (VarE xi))) conParams
-          | tyName == termT =
+          | tyName == nameT || tyName == termT =
               go (i + 1) rename' (AppE p (AppE (AppE (VarE 'Foil.sinkabilityProof) (VarE rename)) (VarE xi))) conParams
           | tyName == scopeT =
               go (i + 1) rename' (AppE p (AppE (AppE (VarE 'Foil.sinkabilityProof) rename') (VarE xi))) conParams
@@ -312,8 +310,7 @@ isBindingField = \case
   PatternPayload -> False
   _              -> True
 
--- | One 'Control.Monad.Foil.coSinkabilityProof' clause: the binding fields are renamed in
--- turn, each with the renaming the previous one extended.
+-- | Each binding field extends the weakening for the next field.
 patternCoSinkabilityProofClause :: (Name, [PatternField]) -> Q Clause
 patternCoSinkabilityProofClause (conName, sorts) = do
   rename <- newName (if any isBindingField sorts then "rename" else "_rename")

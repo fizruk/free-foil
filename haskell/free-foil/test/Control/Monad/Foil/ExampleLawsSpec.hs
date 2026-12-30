@@ -13,6 +13,7 @@ import           Test.Hspec
 import qualified Control.Monad.Foil                    as Foil
 import qualified Control.Monad.Foil.Example            as F
 import           Control.Monad.Foil.Laws
+import           Control.Monad.Foil.Relative           (liftRM)
 import           Control.Monad.Free.Foil               (AST (..))
 import qualified Control.Monad.Free.Foil.Example       as FF
 import           Control.Monad.Free.Foil.ExampleSyntax (exprSyntax)
@@ -42,7 +43,16 @@ mirror = Mirror
   }
 
 spec :: Spec
-spec = mirrorSpec mirror $ \cls -> \case
-  MirrorSinkAgreesWithLiftRM | cls /= Inclusions -> ByDesign
-    "extendRenaming is a coercion, so free names under a binder are not renamed"
-  _ -> Holds
+spec = do
+  mirrorSpec mirror (\_ _ -> Holds)
+  it "renames a₀ to a₁ in λx₁. a₀ without capturing it" $
+    Foil.withFresh Foil.emptyScope $ \a ->
+      Foil.withFresh (Foil.extendScope a Foil.emptyScope) $ \x ->
+        Foil.withFreshIn (Foil.NameRange 1 1) Foil.emptyScope $ \b ->
+          let term = F.LamE x (F.VarE (Foil.sink (Foil.nameOf a)))
+              target = Foil.extendScope b Foil.emptyScope
+          in case liftRM target (const (Foil.nameOf b)) term of
+            F.LamE y (F.VarE v) -> do
+              Foil.nameId v `shouldBe` 1
+              Foil.nameOf y `shouldNotBe` v
+            _ -> expectationFailure "expected a lambda with a variable body"

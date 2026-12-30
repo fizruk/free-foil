@@ -36,10 +36,10 @@ instance NFData (Expr l) where
 -- | This instance serves as a proof
 -- that sinking of 'Expr' is safe.
 instance Sinkable Expr where
-  sinkabilityProof rename (VarE v) = VarE (rename v)
-  sinkabilityProof rename (AppE f e) = AppE (sinkabilityProof rename f) (sinkabilityProof rename e)
-  sinkabilityProof rename (LamE binder body) = extendRenaming rename binder $ \rename' binder' ->
-    LamE binder' (sinkabilityProof rename' body)
+  sinkabilityProof w (VarE v) = VarE (weakenName w v)
+  sinkabilityProof w (AppE f e) = AppE (sinkabilityProof w f) (sinkabilityProof w e)
+  sinkabilityProof w (LamE binder body) = extendRenaming w binder $ \w' binder' ->
+    LamE binder' (sinkabilityProof w' body)
 
 instance InjectName Expr where
   injectName = VarE

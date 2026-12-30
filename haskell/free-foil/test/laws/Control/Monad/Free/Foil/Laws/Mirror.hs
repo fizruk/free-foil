@@ -82,15 +82,15 @@ mirrorSpec m verdict = do
     onTerms MirrorLiftRMIdentity "liftRM n id t ≡α t" $ \n t -> withCtx n $ \scope ->
       cmp "liftRM n id t" (liftRME scope id t) "t" t
     onRenamings MirrorLiftRMComposition "liftRM k (g . f) t ≡α liftRM k g (liftRM l f t)" $
-      \(Chain' _ l k f g _) t -> withCtx l $ \scopeL -> withCtx k $ \scopeK ->
+      \(Chain' _ l k f g) t -> withCtx l $ \scopeL -> withCtx k $ \scopeK ->
         cmp "liftRM k (g . f) t" (liftRME scopeK (rename g . rename f) t)
             "liftRM k g (liftRM l f t)" (liftRME scopeK (rename g) (liftRME scopeL (rename f) t))
 
   describe "sinkabilityProof and liftRM" $
-    onRenamings MirrorSinkAgreesWithLiftRM "sinkabilityProof f t ≡α liftRM l f t" $
-      \(Chain' _ l _ f _ _) t -> withCtx l $ \scopeL ->
-        cmp "sinkabilityProof f t" (sinkabilityProof (rename f) t)
-            "liftRM l f t" (liftRME scopeL (rename f) t)
+    law (verdict Inclusions MirrorSinkAgreesWithLiftRM) "sinkabilityProof w t ≡α liftRM l (weakenName w) t" $
+      forWeakenings sg $ \(SinkCase (Extensions _ l _ w _) t) -> withCtx l $ \scopeL ->
+        cmp "sinkabilityProof w t" (sinkabilityProof w (from t))
+            "liftRM l (weakenName w) t" (liftRME scopeL (weakenName w) (from t))
 
   describe "substitute" $ do
     onSubsts MirrorSubstLeftUnit "left unit" $ \i scope1 _ s1 _ _ ->

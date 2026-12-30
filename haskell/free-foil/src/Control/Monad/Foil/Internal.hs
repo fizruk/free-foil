@@ -1022,13 +1022,9 @@ nameSetToList (UnsafeNameSet names) = Prelude.map UnsafeName (IntSet.toAscList n
 nameSetFromList :: [Name n] -> NameSet n
 nameSetFromList names = UnsafeNameSet (IntSet.fromList (Prelude.map nameId names))
 
--- | A set of names sinks like anything else: rename each of its names.
---
--- As always, the proof is what makes 'sink' a coercion here, and a coercion is
--- what it has to be for a support computed under a binder to be usable in the
--- scope outside it without rebuilding the set.
+-- | Weakening preserves every id, so the set can stay unchanged.
 instance Sinkable NameSet where
-  sinkabilityProof rename = nameSetFromList . Prelude.map rename . nameSetToList
+  sinkabilityProof UnsafeWeakening (UnsafeNameSet ids) = UnsafeNameSet ids
 
 -- | All the names in a scope.
 --
@@ -2027,38 +2023,40 @@ underBinder
 underBinder UnsafeWeakening (UnsafeNameBinder x) cont =
   cont UnsafeWeakening (UnsafeNameBinder x)
 
--- | Sinking an expression from scope @n@ into a (usualy extended) scope @l@,
--- given the renaming (injection from scope @n@ to scope @l@).
+-- | Values that can be weakened without changing their representation.
+--
+-- For every @w :: Weakening n l@ and @x :: e n@, the representation of @x@
+-- must remain valid at @e l@ and agree with @sinkabilityProof w x@.
+-- This includes cached fields and suspended computations. For example,
+-- a 'Name' keeps its id and binding, but a stored 'Scope' for the whole
+-- context would be missing the newly bound names.
 --
 -- @since 0.0.1
 class Sinkable (e :: S -> Type) where
-  -- | An implementation of this method that typechecks
-  -- proves to the compiler that the expression is indeed
-  -- 'Sinkable'. However, instead of this implementation, 'sink'
-  -- should be used at all call sites for efficiency.
-  sinkabilityProof
-    :: (Name n -> Name l)   -- ^ Map names from scope @n@ to a (possibly larger) scope @l@.
-    -> e n                  -- ^ Expression with free variables in scope @n@.
-    -> e l
+  -- | Weaken each field. In a handwritten instance, use 'weakenName'
+  -- on names and 'extendRenaming' under patterns. To rename free names
+  -- to different ids, use 'Control.Monad.Foil.Relative.liftRM' with the
+  -- target scope.
+  --
+  -- @since 0.0.1
+  sinkabilityProof :: Weakening n l -> e n -> e l
 
   default sinkabilityProof
-    :: (GenericK e, GSinkableK (RepK e)) => (Name n -> Name l) -> e n -> e l
+    :: (GenericK e, GSinkableK (RepK e)) => Weakening n l -> e n -> e l
   sinkabilityProof rename = toK . gsinkabilityProof1 rename . fromK
 
--- | Sinking a 'Name' is as simple as applying the renaming.
+-- | Sinking a 'Name' is as simple as applying the weakening.
 instance Sinkable Name where
-  sinkabilityProof rename = rename
+  sinkabilityProof = weakenName
 
 -- | A container of sinkable expressions is sinkable, elementwise.
 --
--- The point of this instance is 'sink1': since the proof typechecks,
--- sinking the whole container is a coercion, and does not walk its spine.
+-- 'sink1' reuses the whole container without walking its spine.
 instance (Functor f, Sinkable e) => Sinkable (Compose f e) where
   sinkabilityProof rename (Compose xs) = Compose (fmap (sinkabilityProof rename) xs)
 
--- | Efficient version of 'sinkabilityProof'.
--- In fact, once 'sinkabilityProof' typechecks,
--- it is safe to 'sink' by coercion.
+-- | Weaken by coercion. This relies on the representation law of
+-- 'Sinkable' and does not run 'sinkabilityProof'.
 -- See Section 3.5 in [«The Foil: Capture-Avoiding Substitution With No Sharp Edges»](https://doi.org/10.1145/3587216.3587224) for the details.
 --
 -- 'sink' is the base of a family of \(O(1)\) coercions, named after
@@ -2140,15 +2138,13 @@ sink = unsafeCoerce
 sink1 :: (Functor f, Sinkable e, DExt n l) => f (e n) -> f (e l)
 sink1 = getCompose . sink . Compose
 
--- | The sinkability proof lifted through a 'Bifunctor', with one renaming
--- per slot. Once this typechecks, sinking both slots at once is a coercion;
--- 'sink2' is to this proof exactly what 'sink' is to 'sinkabilityProof'.
+-- | Weaken the two slots independently. 'sink2' reuses the value
+-- without running this traversal.
 --
 -- @since 0.4.0
 sinkabilityProof2
   :: (Bifunctor p, Sinkable e1, Sinkable e2)
-  => (Name n -> Name n')    -- ^ Map names of scope @n@ into scope @n'@.
-  -> (Name m -> Name m')    -- ^ Map names of scope @m@ into scope @m'@.
+  => Weakening n n' -> Weakening m m'
   -> p (e1 n) (e2 m)
   -> p (e1 n') (e2 m')
 sinkabilityProof2 rename1 rename2 =
@@ -2179,23 +2175,18 @@ sink2
 sink2 = unsafeCoerce
 {-# INLINE [0] sink2 #-}
 
--- | Extend renaming when going under a 'CoSinkable' pattern (generalized binder).
--- Note that the scope under pattern is independent of the codomain of the renaming.
---
--- This function is used to go under binders when implementing 'sinkabilityProof'
--- and is both a generalization of 'extendRenamingNameBinder' and an efficient implementation of 'coSinkabilityProof'.
+-- | Copy a pattern and weaken its body. Like 'underBinder', this
+-- preserves the binding sites even when they shadow names in the target.
+-- The representation law of 'CoSinkable' lets us reuse the pattern.
 --
 -- @since 0.0.1
 extendRenaming
   :: CoSinkable pattern
-  => (Name n -> Name n')  -- ^ Map names from scope @n@ to a (possibly larger) scope @n'@.
-  -> pattern n l          -- ^ A pattern that extends scope @n@ to another scope @l@.
-  -> (forall l'. (Name l -> Name l') -> pattern n' l' -> r )
-  -- ^ A continuation, accepting an extended renaming from @l@ to @l'@ (which itself extends @n'@)
-  -- and a (possibly refreshed) pattern that extends @n'@ to @l'@.
+  => Weakening n n' -> pattern n l
+  -> (forall l'. Weakening l l' -> pattern n' l' -> r)
   -> r
-extendRenaming _ pattern cont =
-  cont unsafeCoerce (unsafeCoerce pattern)
+extendRenaming UnsafeWeakening pattern cont =
+  cont UnsafeWeakening (unsafeCoerce pattern)
 
 -- | Extend renaming of binders when going under a 'CoSinkable' pattern (generalized binder).
 -- Note that the scope under pattern is independent of the codomain of the renaming.
@@ -2228,28 +2219,15 @@ composeNameBinderRenamings = unsafeCoerce (flip (.))
 fromNameBinderRenaming :: (NameBinder n l -> NameBinder n l') -> Name l -> Name l'
 fromNameBinderRenaming = coerce
 
--- | Extend renaming when going under a 'NameBinder'.
--- Note that the scope under binder is independent of the codomain of the renaming.
---
--- Semantically, this function may need to rename the binder (resulting in the new scope @l'@),
--- to make sure it does not clash with scope @n'@.
--- However, as it turns out, the foil makes it safe
--- to implement this function as a coercion.
--- See Appendix A in [«The Foil: Capture-Avoiding Substitution With No Sharp Edges»](https://doi.org/10.1145/3587216.3587224) for the details.
---
--- This function is used to go under binders when implementing 'sinkabilityProof'.
--- A generalization of this function is 'extendRenaming' (which is an efficient version of 'coSinkabilityProof').
+-- | 'underBinder', the single-binder case of 'extendRenaming'.
+-- See Appendix A of [The Foil](https://doi.org/10.1145/3587216.3587224).
 --
 -- @since 0.0.1
 extendRenamingNameBinder
-  :: (Name n -> Name n')  -- ^ Map names from scope @n@ to a (possibly larger) scope @n'@.
-  -> NameBinder n l       -- ^ A name binder that extends scope @n@ to another scope @l@.
-  -> (forall l'. (Name l -> Name l') -> NameBinder n' l' -> r )
-  -- ^ A continuation, accepting an extended renaming from @l@ to @l'@ (which itself extends @n'@)
-  -- and a (possibly refreshed) binder that extends @n'@ to @l'@.
+  :: Weakening n n' -> NameBinder n l
+  -> (forall l'. Weakening l l' -> NameBinder n' l' -> r)
   -> r
-extendRenamingNameBinder _ (UnsafeNameBinder name) cont =
-  cont unsafeCoerce (UnsafeNameBinder name)
+extendRenamingNameBinder = underBinder
 
 -- | 'CoSinkable' is to patterns (generalized binders)
 -- what 'Sinkable' is to expressions.
@@ -2258,22 +2236,18 @@ extendRenamingNameBinder _ (UnsafeNameBinder name) cont =
 --
 -- @since 0.0.1
 class CoSinkable (pattern :: S -> S -> Type) where
-  -- | An implementation of this method that typechecks
-  -- proves to the compiler that the pattern is indeed
-  -- 'CoSinkable'. However, instead of this implementation,
-  -- 'extendRenaming' should be used at all call sites for efficiency.
+  -- | Keep each binder and weaken each payload in the scope of the
+  -- preceding binders. The result must agree with reusing the pattern
+  -- unchanged, as 'extendRenaming' does.
   coSinkabilityProof
-    :: (Name n -> Name n')  -- ^ Map names from scope @n@ to a (possibly larger) scope @n'@.
-    -> pattern n l          -- ^ A pattern that extends scope @n@ to another scope @l@.
-    -> (forall l'. (Name l -> Name l') -> pattern n' l' -> r)
-    -- ^ A continuation, accepting an extended renaming from @l@ to @l'@ (which itself extends @n'@)
-    -- and a (possibly refreshed) pattern that extends @n'@ to @l'@.
+    :: Weakening n n' -> pattern n l
+    -> (forall l'. Weakening l l' -> pattern n' l' -> r)
     -> r
   default coSinkabilityProof
     :: (GenericK pattern, GSinkableK (RepK pattern))
-    => (Name n -> Name n')
+    => Weakening n n'
     -> pattern n l
-    -> (forall l'. (Name l -> Name l') -> pattern n' l' -> r)
+    -> (forall l'. Weakening l l' -> pattern n' l' -> r)
     -> r
   coSinkabilityProof rename p cont = gsinkabilityProof2 rename (fromK @_ @pattern p) $ \rename' p' ->
     cont rename' (toK @_ @pattern p')
@@ -2768,8 +2742,7 @@ nameBinderListOfViaWithPattern pat = withPattern
 
 instance CoSinkable NameBinder where
   type Payload NameBinder = NoPayload
-  coSinkabilityProof _rename (UnsafeNameBinder name) cont =
-    cont unsafeCoerce (UnsafeNameBinder name)
+  coSinkabilityProof = underBinder
 
   nameBinderListOf binder = NameBinderListCons binder NameBinderListEmpty
 
@@ -3327,13 +3300,13 @@ instance RelMonad Name Name where
 
 -- * Kind-polymorphic sinkability
 
--- | One renaming per scope index of a kind-polymorphic type, which is what
+-- | One weakening per scope index of a kind-polymorphic type, which is what
 -- 'sinkabilityProofK' threads through a value.
 --
 -- @since 0.3.0
 data RenamingsK (as :: LoT k) (bs :: LoT k) where
   RNil :: RenamingsK LoT0 LoT0
-  RCons :: (Name a -> Name b) -> RenamingsK as bs -> RenamingsK (a :&&: as) (b :&&: bs)
+  RCons :: Weakening a b -> RenamingsK as bs -> RenamingsK (a :&&: as) (b :&&: bs)
   RSkip :: RenamingsK as bs -> RenamingsK (k :&&: as) (k :&&: bs)
 
 -- | 'Sinkable' for a type with any number of scope indices, and the class a
@@ -3343,7 +3316,7 @@ data RenamingsK (as :: LoT k) (bs :: LoT k) where
 --
 -- @since 0.3.0
 class SinkableK (f :: S -> k) where
-  -- | Rename every scope index of a value, in continuation-passing style.
+  -- | Weaken every scope index of a value, in continuation-passing style.
   --
   -- @since 0.3.0
   sinkabilityProofK
@@ -3362,10 +3335,8 @@ class SinkableK (f :: S -> k) where
     gsinkabilityProofK rename (fromK @_ @f e) $ \rename' e' ->
       cont rename' (toK @_ @f e')
 
--- | 'sinkabilityProofK' for a pattern, from its 'coSinkabilityProof': the
--- outer scope is renamed by the first renaming (or kept, where it is
--- skipped), the inner scope by the renaming 'coSinkabilityProof' extends it
--- to. For a pattern that cannot derive 'SinkableK', such as one whose
+-- | Lift the outer weakening through the pattern with 'coSinkabilityProof'.
+-- Use this for a pattern that cannot derive 'SinkableK', such as one whose
 -- payloads are indexed by its scope ('Payload'):
 --
 -- > instance SinkableK Typed where
@@ -3384,9 +3355,9 @@ sinkabilityProofKViaCoSinkable renames pattern cont = case renames of
   RCons rename (RSkip RNil) ->
     coSinkabilityProof rename pattern $ \rename' pattern' -> cont (RCons rename (RCons rename' RNil)) pattern'
   RSkip (RCons _ RNil) ->
-    coSinkabilityProof id pattern $ \rename' pattern' -> cont (RCons id (RCons rename' RNil)) pattern'
+    coSinkabilityProof identityWeakening pattern $ \rename' pattern' -> cont (RCons identityWeakening (RCons rename' RNil)) pattern'
   RSkip (RSkip RNil) ->
-    coSinkabilityProof id pattern $ \rename' pattern' -> cont (RCons id (RCons rename' RNil)) pattern'
+    coSinkabilityProof identityWeakening pattern $ \rename' pattern' -> cont (RCons identityWeakening (RCons rename' RNil)) pattern'
 
 -- | Move a value between two scope index lists reached from a common one, as
 -- a coercion.
@@ -3396,18 +3367,14 @@ sinkK :: GSinkableK f => RenamingsK xs as -> RenamingsK xs bs -> f :@@: as -> f 
 sinkK _ _ = unsafeCoerce
 
 instance SinkableK Name where
-  sinkabilityProofK renameK@(RCons rename RNil) name cont = cont renameK (rename name)
--- | A binder has two scope indices, so it is handed two renamings, for the
--- outer and the inner scope. The binder keeps its name, and the renaming of
--- the inner scope is a coercion, as in 'extendRenaming', so this agrees with
--- 'sink' on inclusions.
+  sinkabilityProofK renameK@(RCons rename RNil) name cont = cont renameK (weakenName rename name)
+-- | Derive the inner weakening by copying the binder.
 instance SinkableK NameBinder where
-  sinkabilityProofK (RCons rename (RCons _ RNil)) (UnsafeNameBinder name) cont =
-    cont (RCons rename (RCons unsafeCoerce RNil)) (UnsafeNameBinder name)
--- | Two renamings, as for 'NameBinder'.
+  sinkabilityProofK = sinkabilityProofKViaCoSinkable
+
 instance SinkableK NameBinders where
-  sinkabilityProofK (RCons rename (RCons _ RNil)) (UnsafeNameBinders s) cont =
-    cont (RCons rename (RCons unsafeCoerce RNil)) (UnsafeNameBinders s)
+  sinkabilityProofK (RCons UnsafeWeakening (RCons _ RNil)) (UnsafeNameBinders s) cont =
+    cont (RCons UnsafeWeakening (RCons UnsafeWeakening RNil)) (UnsafeNameBinders s)
 
 instance GenericK NameBinderList where
   type RepK NameBinderList = ((Var0 :~~: Var1) :=>: U1) :+: Exists S
@@ -3434,28 +3401,27 @@ instance SinkableK U2
 -- | 'sinkabilityProofK' at a type with exactly one scope index.
 --
 -- @since 0.3.0
-sinkabilityProof1 :: SinkableK f => (Name n -> Name n') -> f n -> f n'
+sinkabilityProof1 :: SinkableK f => Weakening n n' -> f n -> f n'
 sinkabilityProof1 rename e = sinkabilityProofK (RCons rename RNil) e $ \_ e' -> unsafeCoerce e'
 
 -- | 'gsinkabilityProofK' at a representation with one scope index.
 --
 -- @since 0.3.0
-gsinkabilityProof1 :: GSinkableK f => (Name n -> Name n') -> f (n :&&: LoT0) -> f (n' :&&: LoT0)
+gsinkabilityProof1 :: GSinkableK f => Weakening n n' -> f (n :&&: LoT0) -> f (n' :&&: LoT0)
 gsinkabilityProof1 rename e = gsinkabilityProofK (RCons rename RNil) e $ \_ e' -> unsafeCoerce e'
 
 -- | 'gsinkabilityProofK' at a representation with two scope indices, the
--- shape of a pattern: the outer scope is renamed by the given function, and
--- the inner one by the renaming handed to the continuation.
+-- shape of a pattern: the continuation receives the weakening for the body.
 --
 -- @since 0.3.0
 gsinkabilityProof2
   :: forall f n n' l r. GSinkableK f
-  => (Name n -> Name n') -> f (n :&&: l :&&: LoT0)
-  -> (forall l'. (Name l -> Name l') -> f (n' :&&: l' :&&: LoT0) -> r)
+  => Weakening n n' -> f (n :&&: l :&&: LoT0)
+  -> (forall l'. Weakening l l' -> f (n' :&&: l' :&&: LoT0) -> r)
   -> r
 gsinkabilityProof2 rename e cont =
-  gsinkabilityProofK (RCons rename (RCons id RNil)) e $ \case
-    RCons (_ :: Name n -> Name n'') (RCons rename' RNil) -> \e' ->
+  gsinkabilityProofK (RCons rename (RCons identityWeakening RNil)) e $ \case
+    RCons (_ :: Weakening n n'') (RCons rename' RNil) -> \e' ->
       case unsafeCoerce (Type.Refl :: n' Type.:~: n') :: n' Type.:~: n'' of
         Type.Refl -> cont rename' e'
 
@@ -3471,7 +3437,7 @@ gsinkabilityProofK' renameK e = gsinkabilityProofK renameK e $ \_ e' -> unsafeCo
 --
 -- @since 0.3.0
 class GSinkableK p where
-  -- | Rename every scope index of a representation.
+  -- | Weaken every scope index of a representation.
   --
   -- @since 0.3.0
   gsinkabilityProofK
@@ -3516,7 +3482,7 @@ instance (GSinkableK f, GSinkableK g) => GSinkableK (f :*: g) where
 
 instance GSinkableK f => GSinkableK (Exists S f) where
   gsinkabilityProofK irename (Exists x) cont =
-    gsinkabilityProofK (RCons id irename) x $ \case
+    gsinkabilityProofK (RCons identityWeakening irename) x $ \case
       RCons _ irename' -> \x' ->
         cont irename' (Exists x')
 
@@ -3549,7 +3515,7 @@ instance (SinkableK f, ExtractRenamingK i) => GSinkableK (Field (Kon f :@: Var i
 
 -- | A field indexed by the innermost scope variable only, such as the body of
 -- t'Control.Monad.Free.Foil.ScopedAST'. Under a binder the traversal holds one
--- renaming per scope variable, so the field takes the innermost one, as
+-- weakening per scope variable, so the field takes the innermost one, as
 -- @t'Field' ('Kon' f ':@:' 'Var' i)@ does.
 instance SinkableK (f a) => GSinkableK (Field (Kon f :@: Kon a :@: Var0)) where
   gsinkabilityProofK irename (Field x) cont =
@@ -3564,22 +3530,22 @@ instance SinkableK (f a b) => GSinkableK (Field (Kon f :@: Kon a :@: Kon b :@: V
       RCons rename' RNil -> \x' ->
         cont (putBackRenamingK @_ @VZ rename' irename) (Field (unsafeCoerce x'))
 
--- | Reading one scope index out of a list of them, and putting a renaming
+-- | Reading one scope index out of a list of them, and putting a weakening
 -- back at that position. This is what lets a generic traversal work on the
 -- index a field actually mentions.
 --
 -- @since 0.3.0
 class ExtractRenamingK (i :: TyVar k S) where
-  -- | The renaming at this index.
+  -- | The weakening at this index.
   --
   -- @since 0.3.0
   extractRenamingK :: forall (as :: LoT k) (bs :: LoT k).
-    RenamingsK as bs -> Name (Interpret (Var i) as) -> Name (Interpret (Var i) bs)
-  -- | Replace the renaming at this index.
+    RenamingsK as bs -> Weakening (Interpret (Var i) as) (Interpret (Var i) bs)
+  -- | Replace the weakening at this index.
   --
   -- @since 0.3.0
   putBackRenamingK :: forall c (as :: LoT k) (bs :: LoT k).
-       (Name (Interpret (Var i) as) -> Name c)
+       Weakening (Interpret (Var i) as) c
     -> RenamingsK as bs
     -> RenamingsK as (PutBackLoT i c bs)
 

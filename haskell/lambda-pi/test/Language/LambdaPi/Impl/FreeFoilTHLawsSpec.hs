@@ -1,4 +1,3 @@
-{-# LANGUAGE LambdaCase #-}
 -- | The laws of "Control.Monad.Foil.Laws" and "Control.Monad.Free.Foil.Laws"
 -- for the λΠ-calculus of "Language.LambdaPi.Impl.FreeFoilTH" (a generated
 -- signature, with patterns that are wildcards, variables and pairs, and
@@ -19,11 +18,9 @@ import           Language.LambdaPi.Impl.LawsSyntax (foilPatternNames, genFoilPat
 spec :: Spec
 spec = do
   describe "CoSinkable FoilPattern" $
-    coSinkableSpec foilPatternNames genFoilPattern extensionByCoercion
+    coSinkableSpec foilPatternNames genFoilPattern
   describe "UnifiablePattern FoilPattern" $
     unifyPatternsSpec foilPatternNames genFoilPatternPair Holds
   describe "α-equivalence" $ alphaSpec termSyntax (const Holds)
   describe "relative monad" $ relMonadSpec termSyntax (\_ _ -> Holds)
-  describe "functor" $ functorSpec termSyntax (\_ _ -> Holds) $ \cls -> \case
-    SinkAgreesWithLiftRM -> sinkAgreesOnInclusions cls
-    _                    -> Holds
+  describe "functor" $ functorSpec termSyntax (\_ _ -> Holds) (\_ _ -> Holds)

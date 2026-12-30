@@ -31,7 +31,7 @@ module Control.Monad.Free.Foil.Laws (
   PairCase (..),
   genPairCase,
   showPairCase,
-  sinkAgreesOnInclusions,
+  forWeakenings,
   -- * Substitutions
   SubstKind (..),
   Subst (..),
@@ -377,7 +377,7 @@ genRenamingCase
   :: (Bitraversable sig, CoSinkable binder, SinkableK binder)
   => SyntaxGen binder sig -> RenamingClass -> Gen (RenamingCase binder sig)
 genRenamingCase sg cls = do
-  Chain chain@(Chain' n _ _ _ _ _) <- genChain cls
+  Chain chain@(Chain' n _ _ _ _) <- genChain cls
   RenamingCase chain <$> sized (genAST sg n . min 30)
 
 -- | Shrink the term of a 'RenamingCase'.
@@ -493,8 +493,7 @@ compareUpToAlpha sg _scope lhsName lhs rhsName rhs =
 
 -- * Functoriality of terms
 
--- | Two ways of renaming terms: the 'Sinkable' instance, and 'liftRM',
--- which goes through 'rbind'.
+-- | Structural weakening and capture-avoiding renaming via 'rbind'.
 data FunctorLaws binder sig = FunctorLaws
   { -- | The functor laws of 'sinkabilityProof' on terms, up to α.
     termSinkableLaws      :: SinkableLaws (AST binder sig)
@@ -503,10 +502,10 @@ data FunctorLaws binder sig = FunctorLaws
     -- | @liftRM k (g . f) t ≡α liftRM k g (liftRM l f t)@.
   , liftRMComposition     :: RenamingCase binder sig -> Property
     -- | @liftRM l sink t ≡α sink t@ on an inclusion.
-  , liftRMInclusion       :: RenamingCase binder sig -> Property
-    -- | @sinkabilityProof f t ≡α liftRM l f t@: the action of the functor
+  , liftRMInclusion       :: SinkCase (AST binder sig) -> Property
+    -- | @sinkabilityProof w t ≡α liftRM l (weakenName w) t@: the action of the functor
     -- 'Sinkable' agrees with the one derived from the relative monad.
-  , sinkAgreesWithLiftRM  :: RenamingCase binder sig -> Property
+  , sinkAgreesWithLiftRM  :: SinkCase (AST binder sig) -> Property
   }
 
 -- | The functor laws for a language.
@@ -519,19 +518,17 @@ functorLaws sg = FunctorLaws
       sinkableLaws (\_ a b -> alphaEqNameless (sgPatternNames sg) a b) (showAST sg)
   , liftRMIdentity = \(TermCase n t) -> withCtx n $ \scope ->
       cmp scope "liftRM n id t" (liftRMN scope id t) "t" t
-  , liftRMComposition = \(RenamingCase (Chain' _ l k f g _) t) ->
+  , liftRMComposition = \(RenamingCase (Chain' _ l k f g) t) ->
       withCtx l $ \scopeL -> withCtx k $ \scopeK ->
         cmp scopeK
           "liftRM k (g . f) t" (liftRMN scopeK (rename g . rename f) t)
           "liftRM k g (liftRM l f t)" (liftRMN scopeK (rename g) (liftRMN scopeL (rename f) t))
-  , liftRMInclusion = \(RenamingCase (Chain' _ l _ _ _ incl) t) -> case incl of
-      Nothing -> property Discard
-      Just Includes -> withCtx l $ \scopeL ->
-        cmp scopeL "liftRM l sink t" (liftRMN scopeL sink t) "sink t" (sink t)
-  , sinkAgreesWithLiftRM = \(RenamingCase (Chain' _ l _ f _ _) t) -> withCtx l $ \scopeL ->
+  , liftRMInclusion = \(SinkCase (Extensions _ l _ _ _) t) -> withCtx l $ \scopeL ->
+      cmp scopeL "liftRM l sink t" (liftRMN scopeL sink t) "sink t" (sink t)
+  , sinkAgreesWithLiftRM = \(SinkCase (Extensions _ l _ w _) t) -> withCtx l $ \scopeL ->
       cmp scopeL
-        "sinkabilityProof f t" (sinkabilityProof (rename f) t)
-        "liftRM l f t" (liftRMN scopeL (rename f) t)
+        "sinkabilityProof w t" (sinkabilityProof w t)
+        "liftRM l (weakenName w) t" (liftRMN scopeL (weakenName w) t)
   }
   where
     cmp :: Scope x -> String -> AST binder sig x -> String -> AST binder sig x -> Property
@@ -574,8 +571,19 @@ relMonadSpec sg verdict = do
 data FunctorLaw = LiftRMIdentity | LiftRMComposition | LiftRMInclusion | SinkAgreesWithLiftRM
   deriving (Eq, Show, Enum, Bounded)
 
--- | The functor laws of terms: 'sinkabilityProof', 'liftRM', and their
--- agreement, along each class of renamings.
+-- | Generate a term in the first of three successively extended scopes.
+forWeakenings
+  :: (Bitraversable sig, CoSinkable binder, SinkableK binder)
+  => SyntaxGen binder sig -> (SinkCase (AST binder sig) -> Property) -> Property
+forWeakenings sg p =
+  forAllShrinkShow (genSinkCase (\n -> sized (genAST sg n . min 30))) shrinkCase showCase $
+    \c@(SinkCase (Extensions n _ _ _ _) t) -> termCoverage n t (p c)
+  where
+    shrinkCase (SinkCase chain t) = map (SinkCase chain) (shrinkAST t)
+    showCase (SinkCase chain t) = showExtensions chain <> "t = " <> showAST sg t
+
+-- | Check 'liftRM' on all renamings and its agreement with structural
+-- weakening on inclusions.
 functorSpec
   :: (Bitraversable sig, ZipMatchK sig, CoSinkable binder, SinkableK binder, BindPayload (Payload binder) (AST binder sig))
   => SyntaxGen binder sig
@@ -586,7 +594,7 @@ functorSpec sg sinkVerdict verdict = do
   let laws = functorLaws sg
       onRenamings cls name p = law (verdict cls name) (show name) $
         forAllShrinkShow (genRenamingCase sg cls) shrinkRenamingCase (showRenamingCase sg) $
-          \c@(RenamingCase (Chain' n _ _ _ _ _) t) -> termCoverage n t (p c)
+          \c@(RenamingCase (Chain' n _ _ _ _) t) -> termCoverage n t (p c)
   describe "sinkabilityProof" $
     sinkableSpec
       (\_ a b -> alphaEqNameless (sgPatternNames sg) a b)
@@ -599,12 +607,11 @@ functorSpec sg sinkVerdict verdict = do
       forAllShrinkShow (genTermCase sg) shrinkTermCase (showTermCase sg) (liftRMIdentity laws)
     forM_ allRenamingClasses $ \cls -> describe ("along " <> show cls) $ do
       onRenamings cls LiftRMComposition (liftRMComposition laws)
-      case cls of
-        Inclusions -> onRenamings cls LiftRMInclusion (liftRMInclusion laws)
-        _          -> pure ()
+    law (verdict Inclusions LiftRMInclusion) (show LiftRMInclusion) $
+      forWeakenings sg (liftRMInclusion laws)
   describe "sinkabilityProof and liftRM" $
-    forM_ allRenamingClasses $ \cls -> describe ("along " <> show cls) $
-      onRenamings cls SinkAgreesWithLiftRM (sinkAgreesWithLiftRM laws)
+    law (verdict Inclusions SinkAgreesWithLiftRM) (show SinkAgreesWithLiftRM) $
+      forWeakenings sg (sinkAgreesWithLiftRM laws)
 
 -- * α-equivalence
 
@@ -637,14 +644,6 @@ alphaEqNameless binders = go 0 IntMap.empty IntMap.empty
           k = length xs
           bind env names = foldl (\e (name, i) -> IntMap.insert name i e) env (zip names [lvl ..])
        in length ys == k && go (lvl + k) (bind envL xs) (bind envR ys) body1 body2
-
--- | The verdict for the agreement of 'sinkabilityProof' with 'liftRM'. Under
--- a binder, 'sinkabilityProof' extends the renaming by a coercion, so the two
--- agree on inclusions only, which is the domain of the laws.
-sinkAgreesOnInclusions :: RenamingClass -> Verdict
-sinkAgreesOnInclusions Inclusions = Holds
-sinkAgreesOnInclusions _          = ByDesign
-  "under a binder the renaming is a coercion, so sinkabilityProof agrees with liftRM on inclusions only"
 
 -- | Checks of the library's α-equivalence against 'alphaEqNameless'.
 data AlphaLaw

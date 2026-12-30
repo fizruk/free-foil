@@ -215,7 +215,7 @@ printExpr = printTree . fromFoilTermClosed
   [ Raw.VarIdent ("x" <> show i) | i <- [1 :: Integer ..] ]
 
 instance Sinkable Expr where
-  sinkabilityProof rename (VarE v) = VarE (rename v)
+  sinkabilityProof rename (VarE v) = VarE (sinkabilityProof rename v)
   sinkabilityProof rename (AppE f e) = AppE (sinkabilityProof rename f) (sinkabilityProof rename e)
   sinkabilityProof rename (LamE pat body) = extendRenaming rename pat $ \rename' pat' ->
     LamE pat' (sinkabilityProof rename' body)

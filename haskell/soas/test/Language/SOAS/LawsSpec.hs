@@ -72,11 +72,9 @@ termSyntax = SyntaxGen
 
 spec :: Spec
 spec = do
-  describe "CoSinkable Binders" $ coSinkableSpec bindersNames genBinders extensionByCoercion
+  describe "CoSinkable Binders" $ coSinkableSpec bindersNames genBinders
   describe "UnifiablePattern Binders" $
     unifyPatternsSpec bindersNames genBindersPair Holds
   describe "α-equivalence" $ alphaSpec termSyntax (const Holds)
   describe "relative monad" $ relMonadSpec termSyntax (\_ _ -> Holds)
-  describe "functor" $ functorSpec termSyntax (\_ _ -> Holds) $ \cls -> \case
-    SinkAgreesWithLiftRM -> sinkAgreesOnInclusions cls
-    _                    -> Holds
+  describe "functor" $ functorSpec termSyntax (\_ _ -> Holds) (\_ _ -> Holds)
