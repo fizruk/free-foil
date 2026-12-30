@@ -1010,14 +1010,14 @@ convertFromScopedAST fromSig fromVar makePattern makeScoped f = \case
 -- share one with a name of the ambient scope, so naming by raw name alone can
 -- print a bound variable as whatever the ambient scope calls that name.
 --
--- Keeping the typed name is what distinguishes them, and 'Control.Monad.Foil.unsinkNamePattern'
--- is the operation for it: composing one per binder on the way down builds a
--- @t'Control.Monad.Foil.Name' x -> 'Maybe' ( t'Control.Monad.Foil.Name' n )@ that answers exactly the question.
+-- In @a₀ (λx₀. x₀)@ both occurrences have id 0. The left one reaches
+-- the free naming function. On the right 'Foil.unsinkNamePattern' stops
+-- at the binder. This inspection needs no freshness assumption.
 --
 -- @since 0.4.0
 convertFromASTWith
   :: forall sig binder rawIdent rawTerm rawPattern rawScopedTerm n.
-     (Bifunctor sig, Foil.Distinct n, Foil.CoSinkable binder)
+     (Bifunctor sig, Foil.CoSinkable binder)
   => (sig (rawPattern, rawScopedTerm) rawTerm -> rawTerm)
   -- ^ Peel back one layer of syntax.
   -> (rawIdent -> rawTerm)
@@ -1036,23 +1036,18 @@ convertFromASTWith
 convertFromASTWith fromSig fromVar makePattern makeScoped freeName boundName =
     go Just
   where
-    go :: forall x. Foil.Distinct x
-       => (Foil.Name x -> Maybe (Foil.Name n)) -> AST binder sig x -> rawTerm
+    go :: forall x. (Foil.Name x -> Maybe (Foil.Name n)) -> AST binder sig x -> rawTerm
     go unsink = \case
       Var x -> fromVar $ case unsink x of
         Just name -> freeName name
         Nothing   -> boundName (Foil.nameId x)
       Node node -> fromSig (bimap (goScoped unsink) (go unsink) node)
 
-    goScoped :: forall x. Foil.Distinct x
-             => (Foil.Name x -> Maybe (Foil.Name n))
+    goScoped :: forall x. (Foil.Name x -> Maybe (Foil.Name n))
              -> ScopedAST binder sig x -> (rawPattern, rawScopedTerm)
     goScoped unsink (ScopedAST binder body) =
-      case Foil.assertDistinct binder of
-        Foil.Distinct ->
-          ( makePattern binder
-          , makeScoped
-              (go (\name -> Foil.unsinkNamePattern binder name >>= unsink) body) )
+      ( makePattern binder
+      , makeScoped (go (\name -> Foil.unsinkNamePattern binder name >>= unsink) body) )
 
 -- ** Unsinking AST
 
