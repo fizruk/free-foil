@@ -27,6 +27,8 @@ Fixes:
 
 New:
 
+- Open a pattern of names with `withOpenedNames` to extend several substitutions under the same binders. For a pattern with scoped fields, use `withOpenedPattern` with the substitution for those fields.
+- Both operations give a `FreshPattern`. Use `checkFreshPattern` to check a stored pattern without renaming it. Each binder must be fresh for the scope extended by all preceding binders. Thus `popNameBinders` can remove the entries without losing an outer binding.
 - `withScoped` opens a `ScopedAST NameBinder sig` under a fresh binder, renaming bound occurrences when necessary. Use `withOpenedBinder` to extend a substitution and visit the original body instead.
 - `Payload`, an associated type of `CoSinkable`: the fields of a pattern indexed by its own scope. Use `NoPayload` for patterns without such fields.
 - `withMappedPattern`, a method of `CoSinkable`: rebuild a pattern through a map of the names outside it (a renaming, a substitution or an environment), mapping each payload with the map reached before its binder. The default, for patterns without payloads, refreshes the binders as `withRefreshedPattern` does and costs the same. `Telescope` implements it.

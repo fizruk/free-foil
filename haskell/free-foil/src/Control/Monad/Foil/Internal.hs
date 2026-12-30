@@ -392,6 +392,103 @@ withOpenedBinder
 withOpenedBinder scope b k = refreshBinder scope b $ \y ->
   k (UnsafeFreshBinder y) (extendScope y scope) (\env -> addRename (sink env) b (nameOf y))
 
+-- | A pattern whose binders are each fresh for the scope immediately
+-- before them. The outer scope itself may contain shadowing.
+--
+-- @since 0.7.0
+data FreshPattern (p :: S -> S -> Type) n l = UnsafeFreshPattern (p n l)
+type role FreshPattern nominal nominal nominal
+
+-- | Recover the pattern, for example to rebuild a scoped term.
+--
+-- @since 0.7.0
+patternOf :: FreshPattern p n l -> p n l
+patternOf (UnsafeFreshPattern p) = p
+
+-- | Check a stored pattern without renaming it. Check the original
+-- pattern, since converting to a set loses repeated binders. For example,
+-- @(x₁, y₁)@ fails even when id 1 is absent from the outer scope.
+--
+-- @since 0.7.0
+checkFreshPattern :: CoSinkable p => Scope n -> p n l -> Maybe (FreshPattern p n l)
+checkFreshPattern scope p
+  | go scope (nameBinderListOf p) = Just (UnsafeFreshPattern p)
+  | otherwise = Nothing
+  where
+    go :: Scope i -> NameBinderList i j -> Bool
+    go _ NameBinderListEmpty = True
+    go s (NameBinderListCons b bs) = case classifyBinder s b of
+      Shadows _ -> False
+      Fresh _ -> go (extendScope b s) bs
+
+-- | Starting from a distinct scope, each fresh step preserves distinctness.
+--
+-- @since 0.7.0
+withFreshPatternExt :: forall n p l r. Distinct n => FreshPattern p n l -> (DExt n l => r) -> r
+withFreshPatternExt (UnsafeFreshPattern _) k =
+  case (unsafeExt @n @l, unsafeDistinct @l) of
+    (Ext, Distinct) -> k
+
+-- | The same binder choices extend substitutions of terms and of values.
+--
+-- @since 0.7.0
+newtype PatternExtension i o j l = PatternExtension
+  (forall e. (Sinkable e, InjectName e) => Substitution e i o -> Substitution e j l)
+type role PatternExtension nominal nominal nominal nominal
+
+-- | Open a pattern of names. As with 'withOpenedBinder', the continuation
+-- can use the same extension for several substitutions. Each binder is
+-- checked against the output scope extended by all previous binders.
+--
+-- > withOpenedNames scope pair $ \fresh inner extend ->
+-- >   use (patternOf fresh) inner (extend terms) (extend values)
+--
+-- This use of two environments follows Renata Shakirova and Nikolai
+-- Kudasov's dependent types example in free-foil-NBE.
+--
+-- @since 0.7.0
+withOpenedNames
+  :: (Distinct o, CoSinkable p, Payload p ~ NoPayload)
+  => Scope o -> p i j
+  -> (forall l. DExt o l
+      => FreshPattern p o l -> Scope l
+      -> (forall e. (Sinkable e, InjectName e)
+          => Substitution e i o -> Substitution e j l)
+      -> r)
+  -> r
+withOpenedNames scope p k =
+  withMappedPattern refreshBinder step weaken (\_ _ v -> case v of {})
+    scope (PatternExtension id) p $ \(PatternExtension extend) out inner ->
+      k (UnsafeFreshPattern out) inner extend
+  where
+    step :: DExt y y' => PatternExtension a b x y -> NameBinder x x' -> NameBinder y y'
+         -> PatternExtension a b x' y'
+    step (PatternExtension f) x y = PatternExtension (\env -> extendSubstitution (f env) x y)
+    weaken :: DExt y y' => PatternExtension a b x y -> PatternExtension a b x y'
+    weaken (PatternExtension f) = PatternExtension (sink . f)
+{-# INLINE withOpenedNames #-}
+
+-- | Open a pattern with scoped fields under a substitution. For
+-- @(x : a) (y : x)@ the first field needs the image of @a@. The second
+-- field already uses the new name of @x@. The continuation receives
+-- the substitution for the body, under both binders.
+--
+-- > withOpenedPattern scope env substitutePayload telescope $ \fresh inner env' ->
+-- >   use (patternOf fresh) (substitute inner env' body)
+--
+-- @since 0.7.0
+withOpenedPattern
+  :: (Distinct o, CoSinkable p, Sinkable e, InjectName e)
+  => Scope o -> Substitution e i o
+  -> (forall x y. Distinct y => Scope y -> Substitution e x y -> Payload p x -> Payload p y)
+  -> p i j
+  -> (forall l. DExt o l => FreshPattern p o l -> Scope l -> Substitution e j l -> r)
+  -> r
+withOpenedPattern scope env field p k =
+  withSubstitutedPattern field scope env p $ \env' out inner ->
+    k (UnsafeFreshPattern out) inner env'
+{-# INLINE withOpenedPattern #-}
+
 -- | Rename a given pattern into a fresh version of it to extend a given scope.
 --
 -- As in 'withRefreshedPattern', the pattern must have no scoped fields.
@@ -1974,6 +2071,11 @@ class CoSinkable (pattern :: S -> S -> Type) where
   -- | Rebuild a pattern in an ambient scope through a map of the names
   -- outside it, such as a renaming, a substitution or an environment.
   --
+  -- Visit each binder exactly once in order, and rebuild the pattern
+  -- with the binders returned by the callback. Use the resulting scope
+  -- for the next step. 'withOpenedPattern' and 'withOpenedNames' rely
+  -- on these laws to certify freshness without a second traversal.
+  --
   -- 'withPattern' relates the pattern's scope @n@ to the ambient scope @o@
   -- by the binders alone, so a payload that mentions a name of @n@ keeps it
   -- ('PatternTransport'). That is right when @o@ extends @n@, and wrong when
@@ -2601,6 +2703,17 @@ shadowNameBinder (UnsafeShadowingBinder binder) = insertNameBinder binder
 popNameBinder :: FreshBinder n l -> NameMap l a -> NameMap n a
 popNameBinder fresh (NameMap m) =
   NameMap (IntMap.delete (nameId (nameOf (binderOf fresh))) m)
+
+-- | Remove the entries of this pattern, innermost first. Since each
+-- binder was fresh at its own step, no earlier entry needs restoring.
+--
+-- @since 0.7.0
+popNameBinders :: CoSinkable p => FreshPattern p n l -> NameMap l a -> NameMap n a
+popNameBinders fresh = go (nameBinderListOf (patternOf fresh))
+  where
+    go :: NameBinderList i j -> NameMap j a -> NameMap i a
+    go NameBinderListEmpty m = m
+    go (NameBinderListCons b bs) m = popNameBinder (UnsafeFreshBinder b) (go bs m)
 
 -- | Allocate a fresh binder for each element of a list, binding each element to
 -- its binder in the map.
