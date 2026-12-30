@@ -219,12 +219,21 @@ substituteRefreshed
   -> AST binder sig o
 substituteRefreshed scope subst = \case
   Var name -> Foil.lookupSubst subst name
-  Node node -> Node (bimap f (substituteRefreshed scope subst) node)
-  where
-    f (ScopedAST binder body) =
-      Foil.withMappedPattern Foil.freshBinder Foil.extendSubstitution Foil.sink Foil.substitutePayload scope subst binder $ \subst' binder' scope' ->
-        let body' = substituteRefreshed scope' subst' body
-        in ScopedAST binder' body'
+  Node node -> Node (bimap (substituteScopedRefreshed scope subst) (substituteRefreshed scope subst) node)
+
+-- | Refresh every binder and substitute into each field in its own prefix.
+--
+-- @since 0.7.0
+substituteScopedRefreshed
+  :: (Bifunctor sig, Foil.Distinct o, Foil.CoSinkable binder, Foil.SinkableK binder, Foil.BindPayload (Foil.Payload binder) (AST binder sig))
+  => Foil.Scope o
+  -> Foil.Substitution (AST binder sig) i o
+  -> ScopedAST binder sig i
+  -> ScopedAST binder sig o
+substituteScopedRefreshed scope subst (ScopedAST binder body) =
+  Foil.withMappedPattern Foil.freshBinder Foil.extendSubstitution Foil.sink Foil.substitutePayload scope subst binder $ \subst' binder' scope' ->
+    ScopedAST binder' (substituteRefreshed scope' subst' body)
+{-# INLINE substituteScopedRefreshed #-}
 
 -- | @'AST' binder sig@ is a monad relative to t'Control.Monad.Foil.Name'.
 --
@@ -371,10 +380,7 @@ refreshScopedAST :: (Bifunctor sig, Foil.Distinct n, Foil.CoSinkable binder, Foi
   => Foil.Scope n
   -> ScopedAST binder sig n
   -> ScopedAST binder sig n
-refreshScopedAST scope (ScopedAST binder body) =
-  Foil.withFreshPattern scope binder $ \extendSubst binder' scope' ->
-    let subst = extendSubst (Foil.sink Foil.identitySubst)
-    in ScopedAST binder' (substituteRefreshed scope' subst body)
+refreshScopedAST scope = substituteScopedRefreshed scope Foil.identitySubst
 
 -- | \(\alpha\)-equivalence check for two terms in one scope
 -- via normalization of bound identifiers (via 'refreshAST').

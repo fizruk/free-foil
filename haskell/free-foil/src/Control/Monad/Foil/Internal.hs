@@ -394,11 +394,15 @@ withOpenedBinder scope b k = refreshBinder scope b $ \y ->
 
 -- | Rename a given pattern into a fresh version of it to extend a given scope.
 --
--- This is similar to 'withRefreshedPattern', except here renaming always takes place.
+-- As in 'withRefreshedPattern', the pattern must have no scoped fields.
+-- Allocate every binder with 'withFresh', even when its old id is available.
+-- For scoped fields supply the substitution before rebuilding the pattern.
+--
+-- > withMappedPattern freshBinder extendSubstitution sink substitutePayload scope env pat k
 --
 -- @since 0.1.0
 withFreshPattern
-  :: (Distinct o, CoSinkable pattern, Sinkable e, InjectName e)
+  :: (Distinct o, CoSinkable pattern, Payload pattern ~ NoPayload, Sinkable e, InjectName e)
   => Scope o      -- ^ Ambient scope.
   -> pattern n l  -- ^ Pattern to refresh (if it clashes with the ambient scope).
   -> (forall o'. DExt o o' => (Substitution e n o -> Substitution e l o') -> pattern o o' -> Scope o' -> r)
@@ -452,7 +456,13 @@ withRefreshedIn range scope@(UnsafeScope rawScope) name@(UnsafeName rawName) con
 -- This is similar to 'withFreshPattern', except if a name in the pattern
 -- does not clash with the scope, it can be used immediately, without renaming.
 --
--- This is a more general version of 'withRefreshed'.
+-- The caller supplies the substitution only after the pattern has been
+-- rebuilt. This works for names and scope-independent labels. For a
+-- telescope @(x : a)@ the substitution may already change @a@. Use
+-- 'withSubstitutedPattern' with the substitution up front, for example
+--
+-- > withSubstitutedPattern substitutePayload scope env telescope $ \env' telescope' inner ->
+-- >   use telescope' (substitute inner env' body)
 --
 -- The continuation also receives the scope extended with the refreshed
 -- pattern: the traversal computes it along the way, so the caller does not
@@ -482,7 +492,7 @@ withRefreshedIn range scope@(UnsafeScope rawScope) name@(UnsafeName rawName) con
 -- @since 0.0.1
 {-# INLINE withRefreshedPattern #-}
 withRefreshedPattern
-  :: (Distinct o, CoSinkable pattern, Sinkable e, InjectName e)
+  :: (Distinct o, CoSinkable pattern, Payload pattern ~ NoPayload, Sinkable e, InjectName e)
   => Scope o      -- ^ Ambient scope.
   -> pattern n l  -- ^ Pattern to refresh (if it clashes with the ambient scope).
   -> (forall o'. DExt o o' => (Substitution e n o -> Substitution e l o') -> pattern o o' -> Scope o' -> r)
@@ -499,7 +509,8 @@ withRefreshedPattern scope pattern cont = withPattern
 
 -- | Refresh (if needed) bound variables introduced in a pattern.
 --
--- This is a version of 'withRefreshedPattern' that uses functional renamings instead of 'Substitution'.
+-- Like 'withRefreshedPattern', this requires a pattern without scoped
+-- fields. It uses functions instead of 'Substitution'.
 --
 -- Like 'withRefreshedPattern', this has no all-binders-already-fresh fast path,
 -- and for the same reason. Here shadowing is handled by 'unsinkName' rather than
@@ -508,7 +519,7 @@ withRefreshedPattern scope pattern cont = withPattern
 --
 -- @since 0.1.0
 withRefreshedPattern'
-  :: (CoSinkable pattern, Distinct o, InjectName e, Sinkable e)
+  :: (CoSinkable pattern, Payload pattern ~ NoPayload, Distinct o, InjectName e, Sinkable e)
   => Scope o
   -> pattern n l
   -> (forall o'. DExt o o' => ((Name n -> e o) -> Name l -> e o') -> pattern o o' -> Scope o' -> r) -> r

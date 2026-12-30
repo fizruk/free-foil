@@ -126,6 +126,17 @@ spec = describe "a substitution reaches the payloads of binders" $ do
   it "rbind" $
     withExample $ \scope b term _ subst ->
       payloadOf (rbind scope term (Foil.lookupSubst subst)) `shouldBe` Just (render (Var b))
+  it "refreshScopedAST replaces even a non-clashing binder and renames its body" $
+    Foil.withFresh Foil.emptyScope $ \a ->
+      let scope = Foil.extendScope a Foil.emptyScope
+      in Foil.withFreshIn (Foil.NameRange 9 9) scope $ \x ->
+        let term = ScopedAST (Typed (var (Foil.nameOf a)) x) (var (Foil.nameOf x))
+        in case refreshScopedAST scope term of
+          ScopedAST (Typed (Var ty) y) (Var v) ->
+            (ty, Foil.nameId (Foil.nameOf y), v == Foil.nameOf y)
+              `shouldBe` (Foil.nameOf a, 1, True)
+          _ -> expectationFailure "expected a variable type and body"
+
   it "the payloads of a telescope" $
     withExample $ \scope b _ tele subst ->
       Foil.withSubstitutedPattern Foil.substitutePayload scope subst tele $ \_ tele' _ ->

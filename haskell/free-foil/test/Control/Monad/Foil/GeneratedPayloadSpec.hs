@@ -15,6 +15,7 @@ import           Control.Exception               (TypeError (..), evaluate)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.TH           (deriveCoSinkable)
 import           Control.Monad.Foil.Telescope
+import           Control.Monad.Free.Foil         (AST (..))
 import           Control.Monad.Free.Foil.Example (Expr)
 import           Data.List                       (isInfixOf)
 import           Generics.Kind.TH                (deriveGenericK)
@@ -33,12 +34,33 @@ instance SinkableK Wild
 instance HasNameBinders Wild
 instance CoSinkable Wild
 
+-- Keep each deferred error in the expression forced by its own test.
+tele :: Telescope String Expr VoidS VoidS
+tele = TelescopeEmpty
+
+delayed, forced, functional :: ()
+delayed = withRefreshedPattern emptyScope tele use
+forced = withFreshPattern emptyScope tele use
+functional = withRefreshedPattern' emptyScope tele $ \extend _ _ ->
+  extend (Var :: Name VoidS -> Expr VoidS) `seq` ()
+
+use :: (Substitution Expr VoidS VoidS -> Substitution Expr VoidS l)
+    -> Telescope String Expr VoidS l -> Scope l -> ()
+use extend _ _ = extend voidSubst `seq` ()
+
 spec :: Spec
 spec = do
   it "deriveCoSinkable rejects a nested pattern with scoped fields" $
     evaluate open `shouldThrow` payloadError
   it "requires a payload declaration even with generic defaults" $
     evaluate (foldMapPayloads (const [()]) Wild) `shouldThrow` payloadError
+  describe "a telescope needs the substitution before its first field" $ do
+    it "rejects withRefreshedPattern" $
+      evaluate delayed `shouldThrow` payloadError
+    it "rejects withFreshPattern" $
+      evaluate forced `shouldThrow` payloadError
+    it "rejects functional withRefreshedPattern'" $
+      evaluate functional `shouldThrow` payloadError
   where
     payloadError (TypeError msg) = "NoPayload" `isInfixOf` msg
     open = withSubstitutedPattern substitutePayload emptyScope
