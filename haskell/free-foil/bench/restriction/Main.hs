@@ -94,7 +94,7 @@ spine uses (first :| rest) = foldl' apply (Var first) (map Var more)
 -- * The two directions
 
 -- | Ask once: one 'supportOf', then one thinning.
-thinOnce :: Foil.Distinct l => Foil.NameBinderList Foil.VoidS l -> Term l -> Int
+thinOnce :: Foil.NameBinderList Foil.VoidS l -> Term l -> Int
 thinOnce chain term =
   Foil.withThinnedNameBinderList (supportOf term) chain $ \thinned ->
     length (Foil.namesOfPattern thinned)
