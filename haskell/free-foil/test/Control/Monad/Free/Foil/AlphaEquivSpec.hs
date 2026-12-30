@@ -29,6 +29,7 @@ import           Test.QuickCheck
 import qualified Control.Monad.Foil          as Foil
 import           Control.Monad.Foil.Internal (Name (..), NameBinder (..),
                                               unsafeAssertFresh)
+import           Control.Monad.Foil.Telescope (Telescope (..))
 import           Control.Monad.Free.Foil
 import           Data.ZipMatchK.TH           (deriveZipMatchK)
 import           Generics.Kind.TH            (deriveGenericK)
@@ -126,6 +127,27 @@ shiftedChain n = Foil.withFresh Foil.emptyScope $ \dummy ->
    in fromMaybe (error "the chain uses the dummy binder")
         (unsinkAST Foil.emptyScope t)
 
+-- The type of the innermost binder refers to one of the two outer
+-- binders. Exchanging their ids must preserve the binding position.
+type Nested = AST (Telescope () Term) LamSig
+
+data Owner = First | Second deriving (Eq, Show)
+
+nested :: Int -> Int -> Owner -> Nested Foil.VoidS
+nested i j owner =
+  Foil.withFreshIn (Foil.NameRange i i) Foil.emptyScope $ \a ->
+    let scope = Foil.extendScope a Foil.emptyScope
+     in Foil.withFreshIn (Foil.NameRange j j) scope $ \b ->
+          Foil.withFreshIn (Foil.NameRange 4 4) (Foil.extendScope b scope) $ \x ->
+            let ty = case owner of
+                  First  -> Foil.sink (Foil.nameOf a)
+                  Second -> Foil.nameOf b
+                closed = plainChain 1
+             in bind closed a (bind (Foil.sink closed) b (bind (Var ty) x (Var (Foil.nameOf x))))
+  where
+    bind :: Term n -> Foil.NameBinder n l -> Nested l -> Nested n
+    bind ty b body = Node (Lam (ScopedAST (TelescopeCons () ty b TelescopeEmpty) body))
+
 -- * Random terms, via a scope-free skeleton
 
 -- | A closed λ-term skeleton: de Bruijn indices, so one skeleton renders
@@ -176,6 +198,16 @@ renderShifted k s = go k Foil.emptyScope
 
 spec :: Spec
 spec = do
+  describe "the type of a nested binder" $ do
+    let terms = [(nested i j owner, owner) | i <- [0..2], j <- [0..2], i /= j, owner <- [First, Second]]
+    it "follows the same binder when the two outer ids are exchanged" $
+      alphaEquiv Foil.emptyScope (nested 0 1 First) (nested 1 0 First) `shouldBe` True
+    it "distinguishes two binders represented by the same integer in different terms" $
+      alphaEquiv Foil.emptyScope (nested 0 1 First) (nested 1 0 Second) `shouldBe` False
+    it "agrees with the binding positions for all 144 pairs" $
+      [alphaEquiv Foil.emptyScope a b | (a, _) <- terms, (b, _) <- terms]
+        `shouldBe` [x == y | (_, x) <- terms, (_, y) <- terms]
+
   describe "the rename path" $ do
     it "accepts the shifted chain (every binder differs)" $ do
       alphaEquiv Foil.emptyScope (plainChain 300) (shiftedChain 300)
