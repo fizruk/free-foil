@@ -193,44 +193,22 @@ extendScope :: NameBinder n l -> Scope n -> Scope l
 extendScope (UnsafeNameBinder (UnsafeName name)) (UnsafeScope scope) =
   UnsafeScope (IntSet.insert name scope)
 
--- | Extend scope with variables inside a pattern.
--- This is a more flexible version of 'extendScope'.
+-- | Extend a scope with the binders in a pattern, including shadowing
+-- binders. This does not inspect the payloads or imply 'Distinct'.
 --
 -- @since 0.0.1
 {-# INLINABLE extendScopePattern #-}
-extendScopePattern
-  :: (Distinct n, CoSinkable pattern)
-  => pattern n l -> Scope n -> Scope l
-extendScopePattern pat scope = withPattern
-  (\_scope' binder k ->
-    unsafeAssertFresh binder $ \binder' ->
-      k (ExtendScope (extendScope binder)) binder')
-  idExtendScope
-  compExtendScope
-  scope
-  pat
-  (\(ExtendScope extend) _ _ -> extend scope)
+extendScopePattern :: CoSinkable p => p n l -> Scope n -> Scope l
+extendScopePattern p =
+  case foldrPattern (\_ rest -> rest) step p (ExtendScope id) of
+    ExtendScope extend -> extend
+  where
+    step b (ExtendScope rest) = ExtendScope (rest . extendScope b)
 
--- | Auxiliary data structure for scope extension. Used in 'extendScopePattern'.
+-- | Extend a prefix to the scope of the whole pattern.
 --
 -- @since 0.1.0
-newtype ExtendScope n l (o :: S) (o' :: S) = ExtendScope (Scope n -> Scope l)
-
--- | Identity scope extension (no extension).
---
--- @since 0.1.0
-idExtendScope :: ExtendScope n n o o'
-idExtendScope = ExtendScope id
-
--- | Compose scope extensions.
---
--- @since 0.1.0
-compExtendScope
-  :: ExtendScope n i o o'
-  -> ExtendScope i l o' o''
-  -> ExtendScope n l o o''
-compExtendScope (ExtendScope f) (ExtendScope g)
-  = ExtendScope (g . f)
+newtype ExtendScope l n = ExtendScope (Scope n -> Scope l)
 
 -- ** Collecting new names
 
@@ -240,37 +218,15 @@ compExtendScope (ExtendScope f) (ExtendScope g)
 nameOf :: NameBinder n l -> Name l
 nameOf (UnsafeNameBinder name) = name
 
--- | Extract names from a pattern.
--- This is a more flexible version of 'nameOf'.
+-- | The bound names in order of occurrence. If an id occurs more than
+-- once, each copy denotes the innermost binder with that id in @l@.
 --
 -- @since 0.1.0
-namesOfPattern
-  :: forall pattern n l. (Distinct n, CoSinkable pattern) => pattern n l -> [Name l]
-namesOfPattern pat = withPattern @_ @n
-  (\_scope' binder k ->
-    unsafeAssertFresh binder $ \binder' ->
-      k (NamesOf [nameOf binder]) binder')
-  idNamesOf compNamesOf (error "impossible") pat
-  (\(NamesOf names) _ _ -> names)
-
--- | Auxiliary structure collecting names in scope @l@ that extend scope @n@.
--- Used in 'namesOfPattern'.
---
--- @since 0.1.0
-newtype NamesOf (n :: S) l (o :: S) (o' :: S) = NamesOf [Name l]
-
--- | Empty list of names in scope @n@.
---
--- @since 0.1.0
-idNamesOf :: NamesOf n n o o'
-idNamesOf = NamesOf []
-
--- | Concatenation of names, resulting in a list of names in @l@ that extend scope @n@.
---
--- @since 0.1.0
-compNamesOf :: NamesOf n i o o' -> NamesOf i l o' o'' -> NamesOf n l o o''
-compNamesOf (NamesOf xs) (NamesOf ys) =
-  NamesOf (unsafeCoerce xs ++ ys)
+namesOfPattern :: CoSinkable p => p n l -> [Name l]
+namesOfPattern p = C.getConst (foldrPattern (\_ rest -> rest) step p (C.Const []))
+  where
+    -- Every bound id is present in the final scope, even after shadowing.
+    step b (C.Const rest) = C.Const (UnsafeName (nameId (nameOf b)) : rest)
 
 -- ** Refreshing binders
 
@@ -908,40 +864,17 @@ unsinkName binder name@(UnsafeName raw)
 -- This is a generalization of 'unsinkName'.
 --
 -- @since 0.1.0
-unsinkNamePattern
-  :: forall pattern n l. (Distinct n, CoSinkable pattern)
-  => pattern n l -> Name l -> Maybe (Name n)
-unsinkNamePattern pat = withPattern @_ @n
-  (\_scope' binder k ->
-      unsafeAssertFresh binder $ \binder' ->
-        k (UnsinkName (unsinkName binder)) binder')
-  idUnsinkName
-  compUnsinkName
-  (error "impossible")  -- scope is not used, but has to be provided in general
-  pat
-  (\(UnsinkName unsink) _ _ -> unsink)
+unsinkNamePattern :: CoSinkable p => p n l -> Name l -> Maybe (Name n)
+unsinkNamePattern p =
+  case foldrPattern (\_ rest -> rest) step p (UnsinkName Just) of
+    UnsinkName restrict -> restrict
+  where
+    step b (UnsinkName rest) = UnsinkName (\x -> rest x >>= unsinkName b)
 
--- | Auxiliary structure for unsinking names.
--- Used in 'unsinkNamePattern'.
+-- | Restrict a name from the final scope to a prefix.
 --
 -- @since 0.1.0
-newtype UnsinkName n l (o :: S) (o' :: S) = UnsinkName (Name l -> Maybe (Name n))
-
--- | Trivial unsinking. If no scope extension took place, any name is free (since it cannot be bound by anything).
---
--- @since 0.1.0
-idUnsinkName :: UnsinkName n n o o'
-idUnsinkName = UnsinkName Just
-
--- | Composition of unsinking for nested binders/patterns.
---
--- @since 0.1.0
-compUnsinkName
-  :: UnsinkName n i o o'
-  -> UnsinkName i l o' o''
-  -> UnsinkName n l o o''
-compUnsinkName (UnsinkName f) (UnsinkName g)
-  = UnsinkName (\name -> g name >>= f)
+newtype UnsinkName l n = UnsinkName (Name l -> Maybe (Name n))
 
 -- * Sets of names, and scope restriction
 --
