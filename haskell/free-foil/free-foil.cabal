@@ -36,6 +36,7 @@ library
       Control.Monad.Foil.Regions
       Control.Monad.Foil.Registry
       Control.Monad.Foil.Relative
+      Control.Monad.Foil.Restriction
       Control.Monad.Foil.Telescope
       Control.Monad.Foil.TH
       Control.Monad.Foil.TH.MkFoilData
@@ -114,6 +115,7 @@ test-suite spec
       Control.Monad.Foil.NameRangeSpec
       Control.Monad.Foil.PatternTransportSpec
       Control.Monad.Foil.RegionsSpec
+      Control.Monad.Foil.RestrictionSpec
       Control.Monad.Foil.RolesSpec
       Control.Monad.Foil.SinkableSpec
       Control.Monad.Foil.SubstitutionSpec
