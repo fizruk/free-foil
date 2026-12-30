@@ -32,7 +32,8 @@ data DemoPattern (n :: Foil.S) (l :: Foil.S) where
 deriveGenericK ''DemoPattern
 instance Foil.SinkableK DemoPattern
 instance Foil.HasNameBinders DemoPattern
-instance Foil.CoSinkable DemoPattern
+instance Foil.CoSinkable DemoPattern where
+  type Payload DemoPattern = Foil.NoPayload
 instance Foil.UnifiablePattern DemoPattern
 
 -- | The same pattern type, with 'Foil.unsafeUnifyPatternBinders' used on
@@ -46,7 +47,8 @@ data BinderPattern (n :: Foil.S) (l :: Foil.S) where
 deriveGenericK ''BinderPattern
 instance Foil.SinkableK BinderPattern
 instance Foil.HasNameBinders BinderPattern
-instance Foil.CoSinkable BinderPattern
+instance Foil.CoSinkable BinderPattern where
+  type Payload BinderPattern = Foil.NoPayload
 instance Foil.UnifiablePattern BinderPattern where
   unifyPatterns = Foil.unsafeUnifyPatternBinders
 

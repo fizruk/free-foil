@@ -47,42 +47,51 @@ deriveZipMatchK ''LamSig
 
 type Term = AST Foil.NameBinder LamSig
 
--- | A binder annotated with a name of the outer scope, as a binder may be
--- annotated with its type. Compare the annotations before pairing the
--- binders, as for the fields of a telescope.
+-- | Terms with annotated binders, as in @SubstitutePayloadSpec@.
+-- Substituting for a name in the annotation can give an arbitrary term.
+type AnnTerm = AST AnnBinder LamSig
+
 data AnnBinder (n :: Foil.S) (l :: Foil.S) where
-  AnnBinder :: Foil.Name n -> Foil.NameBinder n l -> AnnBinder n l
+  AnnBinder :: AnnTerm n -> Foil.NameBinder n l -> AnnBinder n l
 
 deriveGenericK ''AnnBinder
-instance Foil.SinkableK AnnBinder
+instance Foil.SinkableK AnnBinder where
+  sinkabilityProofK = Foil.sinkabilityProofKViaCoSinkable
 
 -- | The annotation is a payload, so it is moved by hand (see
 -- 'Foil.transportPayload').
 instance Foil.CoSinkable AnnBinder where
+  type Payload AnnBinder = AnnTerm
+
+  foldrPattern field bind (AnnBinder ty x) z = field ty (bind x z)
+
+  withMappedPattern refresh extend _ field scope m (AnnBinder ty x) cont =
+    refresh scope x $ \x' ->
+      cont (extend m x x') (AnnBinder (field scope m ty) x') (Foil.extendScope x' scope)
+
   coSinkabilityProof rename (AnnBinder ann binder) cont =
     Foil.coSinkabilityProof rename binder $ \rename' binder' ->
-      cont rename' (AnnBinder (rename ann) binder')
+      cont rename' (AnnBinder (Foil.sinkabilityProof rename ann) binder')
   withPattern withBinder _unit _comp scope (AnnBinder ann binder) cont =
     withBinder scope binder $ \fbinder binder' ->
       cont fbinder
-        (AnnBinder (Foil.transportName Foil.verbatimTransport ann) binder')
+        (AnnBinder (Foil.transportPayload scope Foil.verbatimTransport ann) binder')
         (Foil.extendScope binder' scope)
+
 instance Foil.UnifiablePattern AnnBinder where
-  unifyPatternsIn _scope l@(AnnBinder x _) r@(AnnBinder y _)
-    | x == y    = Foil.unifyPatterns l r
-    | otherwise = Foil.NotUnifiable
+  unifyPatternsIn scope l@(AnnBinder x _) r@(AnnBinder y _)
+    | alphaEquiv scope x y = Foil.unifyPatterns l r
+    | otherwise            = Foil.NotUnifiable
 
 instance Foil.MatchPattern AnnBinder where
   matchUnder c (AnnBinder x b) (AnnBinder y d)
-    | Foil.correspond c x y = Just (Foil.pairBinders c b d)
-    | otherwise = Nothing
-
-type AnnTerm = AST AnnBinder LamSig
+    | Foil.alphaEquivUnder c x y = Just (Foil.pairBinders c b d)
+    | otherwise                  = Nothing
 
 -- | λ(x : ann). x
 annId :: Foil.Distinct n => Foil.Scope n -> Foil.Name n -> AnnTerm n
 annId scope ann = Foil.withFresh scope $ \x ->
-  Node (Lam (ScopedAST (AnnBinder ann x) (Var (Foil.nameOf x))))
+  Node (Lam (ScopedAST (AnnBinder (Var ann) x) (Var (Foil.nameOf x))))
 
 -- | Run a continuation in a scope with two names.
 withTwoNames

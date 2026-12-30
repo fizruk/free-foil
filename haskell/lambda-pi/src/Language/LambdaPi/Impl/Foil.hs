@@ -11,6 +11,7 @@
 {-# LANGUAGE RankNTypes            #-}
 {-# LANGUAGE ScopedTypeVariables   #-}
 {-# LANGUAGE TypeApplications      #-}
+{-# LANGUAGE TypeFamilies          #-}
 {-# LANGUAGE UndecidableInstances  #-}
 -- | Foil implementation of the \(\lambda\Pi\)-calculus (with pairs).
 --
@@ -95,6 +96,7 @@ data Pattern n l where
   PatternPair :: Pattern n i -> Pattern i l -> Pattern n l
 
 instance CoSinkable Pattern where
+  type Payload Pattern = NoPayload
   coSinkabilityProof rename pattern cont =
     case pattern of
       PatternWildcard ->

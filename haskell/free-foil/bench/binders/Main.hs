@@ -47,7 +47,8 @@ data PairPattern (n :: Foil.S) (l :: Foil.S) where
 deriveGenericK ''PairPattern
 instance Foil.SinkableK PairPattern
 instance Foil.HasNameBinders PairPattern
-instance Foil.CoSinkable PairPattern
+instance Foil.CoSinkable PairPattern where
+  type Payload PairPattern = Foil.NoPayload
 instance Foil.UnifiablePattern PairPattern
 instance Foil.MatchPattern PairPattern
 
@@ -59,6 +60,7 @@ deriveGenericK ''GPairPattern
 instance Foil.SinkableK GPairPattern
 instance Foil.HasNameBinders GPairPattern
 instance Foil.CoSinkable GPairPattern where
+  type Payload GPairPattern = Foil.NoPayload
   nameBinderListOf = Foil.gnameBinderListOf
 
 -- | A pattern of variables and pairs with the instance that
@@ -75,6 +77,7 @@ data HandPair (n :: Foil.S) (l :: Foil.S) where
   HandPair :: Foil.NameBinder n i -> Foil.NameBinder i l -> HandPair n l
 
 instance Foil.CoSinkable HandPair where
+  type Payload HandPair = Foil.NoPayload
   coSinkabilityProof rename (HandPair x y) cont =
     Foil.coSinkabilityProof rename x $ \rename' x' ->
       Foil.coSinkabilityProof rename' y $ \rename'' y' ->
@@ -95,6 +98,7 @@ data LPPattern (n :: Foil.S) (l :: Foil.S) where
   LPPair     :: LPPattern n i -> LPPattern i l -> LPPattern n l
 
 instance Foil.CoSinkable LPPattern where
+  type Payload LPPattern = Foil.NoPayload
   coSinkabilityProof rename pattern cont =
     case pattern of
       LPWildcard -> cont rename LPWildcard
