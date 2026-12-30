@@ -163,12 +163,10 @@ nf scope defs term = case whnf scope defs term of
   where
     nfScoped :: ScopedTerm' a n -> ScopedTerm' a n
     nfScoped (ScopedAST pat@(PatternVar _ x) body)
-      -- For a single binder this check establishes distinctness, so
-      -- we can reuse the body without building a substitution.
-      | not (Foil.member (Foil.nameOf x) scope) =
-          case (Foil.assertExt x, Foil.assertDistinct x) of
-            (Foil.Ext, Foil.Distinct) -> ScopedAST pat
-              (nf (Foil.extendScope x scope) (extendDefs x defs) body)
+      | Foil.Fresh fresh <- Foil.classifyBinder scope x =
+          Foil.withFreshExt fresh $
+            let defs' = Foil.addNameBinder fresh (Def Nothing) (Foil.sink1 defs)
+            in ScopedAST pat (nf (Foil.extendScope x scope) defs' body)
     nfScoped (ScopedAST binder body) =
       -- A stored binder can shadow a free name in a definition. Refresh
       -- it before weakening the definitions into the body.
@@ -202,7 +200,7 @@ etaReduce :: Foil.Distinct n => Foil.Scope n -> Term' a n -> Term' a n
 etaReduce scope term = case term of
   Lam _loc (PatternVar _pos binder) (App _appLoc f (Var x))
     | x == Foil.nameOf binder ->
-        Foil.withRefreshedPattern scope binder $ \under _ scope' ->
+        Foil.withOpenedBinder scope binder $ \_ scope' under ->
           let f' = substitute scope' (under Foil.identitySubst) f
           in case unsinkAST scope f' of
             Just outer -> outer
