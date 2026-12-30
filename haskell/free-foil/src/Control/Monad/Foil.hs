@@ -187,7 +187,6 @@ module Control.Monad.Foil (
   ExtEvidence(..),
   Distinct,
   DistinctEvidence(..),
-  assertDistinct,
   assertExt,
   DExt,
   InjectName(..),
