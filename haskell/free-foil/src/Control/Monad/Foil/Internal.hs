@@ -50,6 +50,7 @@ import           Control.DeepSeq    (NFData (..))
 import           Data.Bifunctor
 import           Data.Coerce        (coerce)
 import           Data.Functor.Compose (Compose (..))
+import qualified Data.Functor.Const as C
 import           Data.Bifunctor.Tannen (Tannen (..))
 import           Data.IntMap hiding (member)
 import qualified Data.IntMap        as IntMap
@@ -1864,24 +1865,46 @@ class CoSinkable (pattern :: S -> S -> Type) where
     (\(MappedPattern f) pattern' scope' -> cont (f m) pattern' scope')
   {-# INLINE withMappedPattern #-}
 
-  -- | Fold the payloads of a pattern, in the order of their binders, each in
-  -- the scope before its binder. A pattern without payloads takes the
-  -- default, which folds nothing; the default requires
-  -- @'Payload' pattern ~ 'NoPayload'@, as that of 'withMappedPattern' does.
+  -- | Fold a pattern from the body outwards. A field contributes in its
+  -- own scope. Crossing a binder takes the result back one scope. Thus a
+  -- step @(x : a)@ contributes @field a (bind x rest)@.
+  --
+  -- Visit the same fields and binders, in the same scopes, as
+  -- 'withMappedPattern'. Stored binders may shadow earlier names.
+  -- Patterns without payloads can use the default via 'nameBinderListOf'.
   --
   -- @since 0.7.0
-  foldMapPayloads
-    :: (Monoid m, Distinct n)
-    => (forall x. Distinct x => Payload pattern x -> m)
-    -> pattern n l
-    -> m
-  default foldMapPayloads
-    :: (Payload pattern ~ NoPayload, Monoid m, Distinct n)
-    => (forall x. Distinct x => Payload pattern x -> m)
-    -> pattern n l
-    -> m
-  foldMapPayloads _ _ = mempty
-  {-# INLINE foldMapPayloads #-}
+  foldrPattern
+    :: (forall i. Payload pattern i -> r i -> r i)
+    -> (forall i j. NameBinder i j -> r j -> r i)
+    -> pattern n l -> r l -> r n
+  default foldrPattern
+    :: Payload pattern ~ NoPayload
+    => (forall i. Payload pattern i -> r i -> r i)
+    -> (forall i j. NameBinder i j -> r j -> r i)
+    -> pattern n l -> r l -> r n
+  foldrPattern _ bind p = foldrBinders bind (nameBinderListOf p)
+  {-# INLINE foldrPattern #-}
+
+-- | Fold a binder list from the innermost binder outwards.
+--
+-- @since 0.7.0
+foldrBinders
+  :: (forall i j. NameBinder i j -> r j -> r i)
+  -> NameBinderList n l -> r l -> r n
+foldrBinders _ NameBinderListEmpty z = z
+foldrBinders f (NameBinderListCons b bs) z = f b (foldrBinders f bs z)
+
+-- | Fold just the fields in declaration order, ignoring the binders.
+--
+-- @since 0.7.0
+foldMapPayloads
+  :: (CoSinkable p, Monoid m)
+  => (forall i. Payload p i -> m) -> p n l -> m
+foldMapPayloads f p = C.getConst (foldrPattern
+  (\x (C.Const rest) -> C.Const (f x <> rest))
+  (\_ (C.Const rest) -> C.Const rest) p (C.Const mempty))
+{-# INLINE foldMapPayloads #-}
 
 -- | The payload of a pattern that has none: it has no values.
 --
@@ -1931,7 +1954,7 @@ class PayloadSupport t where
   -- | The names that occur free in a payload.
   --
   -- @since 0.7.0
-  payloadSupport :: Distinct n => t n -> NameSet n
+  payloadSupport :: t n -> NameSet n
 
 -- | There is no payload, and so no support.
 --
@@ -1939,13 +1962,35 @@ class PayloadSupport t where
 instance PayloadSupport NoPayload where
   payloadSupport payload = case payload of {}
 
--- | The names the payloads of a pattern use, in the scope the pattern
--- extends to. The pattern's own names are among them when a payload uses an
--- earlier binder; 'unsinkNameSet' removes them.
+-- | Compute the outer support of a pattern and its body, given a query
+-- for each field and the support of the body. In @λ(x : a). x@, remove
+-- @x@ from the body before adding @a@, even if they share an identifier.
+--
+-- @since 0.7.0
+supportUnderWith
+  :: CoSinkable p
+  => (forall i. Payload p i -> NameSet i)
+  -> p n l -> NameSet l -> NameSet n
+supportUnderWith support =
+  foldrPattern (\x rest -> support x <> rest) unsinkNameSet
+{-# INLINE supportUnderWith #-}
+
+-- | 'supportUnderWith' using 'payloadSupport' for the fields.
+--
+-- @since 0.7.0
+supportUnder
+  :: (CoSinkable p, PayloadSupport (Payload p))
+  => p n l -> NameSet l -> NameSet n
+supportUnder = supportUnderWith payloadSupport
+{-# INLINE supportUnder #-}
+
+-- | The identifiers used by all fields, collected in the final scope.
+-- This loses the position of each occurrence. For the names free in
+-- the pattern use @supportUnder p emptyNameSet@ instead.
 --
 -- @since 0.7.0
 payloadsSupport
-  :: (CoSinkable pattern, PayloadSupport (Payload pattern), Distinct n)
+  :: (CoSinkable pattern, PayloadSupport (Payload pattern))
   => pattern n l -> NameSet l
 payloadsSupport = foldMapPayloads (\payload -> case payloadSupport payload of UnsafeNameSet names -> UnsafeNameSet names)
 {-# INLINE payloadsSupport #-}

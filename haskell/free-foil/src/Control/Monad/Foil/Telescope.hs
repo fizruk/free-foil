@@ -138,9 +138,18 @@ instance (Sinkable e, RelMonad Name e) => CoSinkable (Telescope label e) where
           go (extendScope binder' scope) (extend m binder binder') rest $ \m' rest' scope'' ->
             cont m' (TelescopeCons label (mapPayload scope m payload) binder' rest') scope''
 
-  foldMapPayloads _ TelescopeEmpty = mempty
-  foldMapPayloads f (TelescopeCons _ payload binder rest) = case assertDistinct binder of
-    Distinct -> f payload <> foldMapPayloads f rest
+  foldrPattern field bind = foldrTelescope (\_ ty b z -> field ty (bind b z))
+
+-- | Fold declarations from right to left. Each step sees the label,
+-- the field in its own scope, and the binder that follows it.
+--
+-- @since 0.7.0
+foldrTelescope
+  :: (forall i j. label -> e i -> NameBinder i j -> r j -> r i)
+  -> Telescope label e n l -> r l -> r n
+foldrTelescope _ TelescopeEmpty z = z
+foldrTelescope step (TelescopeCons label ty b rest) z =
+  step label ty b (foldrTelescope step rest z)
 
 -- | A telescope is sinkable through its 'coSinkabilityProof', so that it can
 -- be the binder of a term ('Control.Monad.Free.Foil.substitute' asks for
