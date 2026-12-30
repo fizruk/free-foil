@@ -70,27 +70,21 @@ type Typed = AnnAST Foil.NameBinder TypeOf LamSig
 -- | @\\x. x x@, annotated at every node with a source position.
 positioned :: Int -> Positioned Foil.VoidS
 positioned k = Foil.withFresh Foil.emptyScope $ \binder ->
-  case Foil.assertDistinct binder of
-    Foil.Distinct ->
-      let x = Var (Foil.nameOf binder)
-       in AnnNode (Const k)
-            (LamSig (ScopedAST binder (AnnNode (Const k) (AppSig x x))))
+  let x = Var (Foil.nameOf binder)
+   in AnnNode (Const k)
+        (LamSig (ScopedAST binder (AnnNode (Const k) (AppSig x x))))
 
 -- | @\\x. x@, carrying the given type annotation at its root.
 typed :: Maybe (Typed Foil.VoidS) -> Typed Foil.VoidS
 typed ty = Foil.withFresh Foil.emptyScope $ \binder ->
-  case Foil.assertDistinct binder of
-    Foil.Distinct ->
-      AnnNode (TypeOf ty) (LamSig (ScopedAST binder (Var (Foil.nameOf binder))))
+  AnnNode (TypeOf ty) (LamSig (ScopedAST binder (Var (Foil.nameOf binder))))
 
 -- | @\\x. x x@, with no type annotations, to have a structurally different term.
 selfApp :: Typed Foil.VoidS
 selfApp = Foil.withFresh Foil.emptyScope $ \binder ->
-  case Foil.assertDistinct binder of
-    Foil.Distinct ->
-      let x = Var (Foil.nameOf binder)
-       in AnnNode (TypeOf Nothing)
-            (LamSig (ScopedAST binder (AnnNode (TypeOf Nothing) (AppSig x x))))
+  let x = Var (Foil.nameOf binder)
+   in AnnNode (TypeOf Nothing)
+        (LamSig (ScopedAST binder (AnnNode (TypeOf Nothing) (AppSig x x))))
 
 spec :: Spec
 spec = do
