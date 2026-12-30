@@ -884,9 +884,7 @@ scopeToNameSet (UnsafeScope names) = UnsafeNameSet names
 -- @since 0.4.0
 {-# INLINABLE nameSetOfPattern #-}
 nameSetOfPattern :: CoSinkable binder => binder n l -> NameSet l
-nameSetOfPattern binder = UnsafeNameSet bound
-  where
-    UnsafeNameBinders bound = fromNameBindersList (nameBinderListOf binder)
+nameSetOfPattern = nameSetOfBinders . fromNameBindersList . nameBinderListOf
 
 -- | \(O(\min(n,W))\). Does the scope contain every name in the set?
 --
@@ -1187,6 +1185,21 @@ emptyNameBinders = UnsafeNameBinders IntSet.empty
 -- @since 0.1.0
 mergeNameBinders :: NameBinders n i -> NameBinders i l -> NameBinders n l
 mergeNameBinders = unsafeMergeNameBinders
+
+-- | The bound names in the inner scope. Use 'nameSetMember' to test
+-- whether a name is bound.
+--
+-- @since 0.7.0
+nameSetOfBinders :: NameBinders n l -> NameSet l
+nameSetOfBinders (UnsafeNameBinders names) = UnsafeNameSet names
+
+-- | Extend a scope by all the binders in a set. A set can contain names
+-- already in the scope, so this gives no evidence of freshness.
+--
+-- @since 0.7.0
+extendScopeBinders :: NameBinders n l -> Scope n -> Scope l
+extendScopeBinders (UnsafeNameBinders names) (UnsafeScope scope) =
+  UnsafeScope (IntSet.union names scope)
 
 -- | A singleton name binder set.
 --

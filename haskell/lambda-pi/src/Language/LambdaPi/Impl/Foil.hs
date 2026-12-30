@@ -518,59 +518,42 @@ unsafeEqExpr e1 e2 = case (e1, e2) of
   (UniverseE, UniverseE) -> True
   _ -> False
 
--- | \(\alpha\)-equivalence check for two terms in one scope
--- via unification of bound variables (via 'unifyNameBinders').
---
--- Compared to 'alphaEquivRefreshed', this function might skip unnecessary
--- changes of bound variables when both binders in two matching scoped terms coincide.
--- It falls back to 'alphaEquivRefreshed' when a unified binder is already in
--- the scope, as for a term built in a smaller scope and sunk.
+-- | Match both components of a pair from left to right.
+instance MatchPattern Pattern where
+  matchUnder c PatternWildcard PatternWildcard = Just c
+  matchUnder c (PatternVar x) (PatternVar y) = Just (pairBinders c x y)
+  matchUnder c (PatternPair x y) (PatternPair x' y') = do
+    c' <- matchUnder c x x'
+    matchUnder c' y y'
+  matchUnder _ _ _ = Nothing
+
+-- | Following Nikolai Kudasov's comparison of free foil terms, compare
+-- bodies in their own scopes, pairing the binders of matching patterns.
+instance AlphaEquiv Expr where
+  alphaEquivUnder c e1 e2 = case (e1, e2) of
+    (VarE x, VarE y) -> correspond c x y
+    (AppE f x, AppE g y) -> eq f g && eq x y
+    (LamE x b, LamE y d) -> under c x b y d
+    (PiE x a b, PiE y a' d) -> eq a a' && under c x b y d
+    (PairE a b, PairE a' b') -> eq a a' && eq b b'
+    (FirstE a, FirstE a') -> eq a a'
+    (SecondE a, SecondE a') -> eq a a'
+    (ProductE a b, ProductE a' b') -> eq a a' && eq b b'
+    (UniverseE, UniverseE) -> True
+    _ -> False
+    where
+      eq = alphaEquivUnder c
+      under :: Correspondence n m -> Pattern n i -> Expr i -> Pattern m j -> Expr j -> Bool
+      under outer x b y d = case matchUnder outer x y of
+        Just c' -> alphaEquivUnder c' b d
+        Nothing -> False
+
+-- | Check \(\alpha\)-equivalence without refreshing either term.
 alphaEquiv :: Distinct n => Scope n -> Expr n -> Expr n -> Bool
-alphaEquiv scope e1 e2 = case (e1, e2) of
-  (VarE x, VarE x') -> x == x'
-  (AppE t1 t2, AppE t1' t2') -> alphaEquiv scope t1 t1' && alphaEquiv scope t2 t2'
-  (LamE x body, LamE x' body') -> case unifyPatterns x x' of
-    verdict | unifiedBindersShadow scope verdict -> alphaEquivRefreshed scope e1 e2
-    SameNameBinders z    -> case assertDistinct z of
-      Distinct -> alphaEquiv (extendScopePattern z scope) body body'
-    RenameLeftNameBinder z renameL -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' (liftRM scope' (fromNameBinderRenaming renameL) body) body'
-    RenameRightNameBinder z renameR -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' body (liftRM scope' (fromNameBinderRenaming renameR) body')
-    RenameBothBinders z renameL renameR -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' (liftRM scope' (fromNameBinderRenaming renameL) body) (liftRM scope' (fromNameBinderRenaming renameR) body')
-    NotUnifiable -> False
-  (PiE x a b, PiE x' a' b') -> alphaEquiv scope a a' && case unifyPatterns x x' of
-    verdict | unifiedBindersShadow scope verdict -> alphaEquivRefreshed scope e1 e2
-    SameNameBinders z    -> case assertDistinct z of Distinct -> alphaEquiv (extendScopePattern z scope) b b'
-    RenameLeftNameBinder z renameL -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' (liftRM scope' (fromNameBinderRenaming renameL) b) b'
-    RenameRightNameBinder z renameR -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' b (liftRM scope' (fromNameBinderRenaming renameR) b')
-    RenameBothBinders z renameL renameR -> case assertDistinct z of
-      Distinct ->
-        let scope' = extendScopePattern z scope
-        in alphaEquiv scope' (liftRM scope' (fromNameBinderRenaming renameL) b) (liftRM scope' (fromNameBinderRenaming renameR) b')
-    NotUnifiable -> False
-  (PairE l r, PairE l' r') -> alphaEquiv scope l l' && alphaEquiv scope r r'
-  (FirstE t, FirstE t') -> alphaEquiv scope t t'
-  (SecondE t, SecondE t') -> alphaEquiv scope t t'
-  (ProductE l r, ProductE l' r') -> alphaEquiv scope l l' && alphaEquiv scope r r'
-  (UniverseE, UniverseE) -> True
-  _ -> False
+alphaEquiv = alphaEquivIn
 
 -- | Is a binder of the unified pattern already in the scope?
-unifiedBindersShadow :: Distinct n => Scope n -> UnifyNameBinders Pattern n l r -> Bool
+unifiedBindersShadow :: Scope n -> UnifyNameBinders Pattern n l r -> Bool
 unifiedBindersShadow scope = \case
   SameNameBinders z         -> bindersShadow scope z
   RenameLeftNameBinder z _  -> bindersShadow scope z
@@ -579,8 +562,8 @@ unifiedBindersShadow scope = \case
   NotUnifiable              -> False
 
 -- | Is one of the binders already in the scope?
-bindersShadow :: Distinct n => Scope n -> NameBinders n l -> Bool
-bindersShadow scope z = any (`member` scope) (namesOfPattern z)
+bindersShadow :: Scope n -> NameBinders n l -> Bool
+bindersShadow scope z = any (`member` scope) (nameSetToList (nameSetOfBinders z))
 
 -- * Interpreter
 

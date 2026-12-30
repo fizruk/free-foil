@@ -9,6 +9,7 @@
 module Control.Monad.Foil.LawsSpec (spec) where
 
 import           Data.Functor.Compose        (Compose (..))
+import           Data.List                   (sort)
 import           Test.Hspec
 import           Test.QuickCheck
 
@@ -53,6 +54,21 @@ spec = do
         genNameSet
         (const [])
         (\_ _ -> Holds)
+
+  describe "NameBinders" $ do
+    it "binds the same names as the list and extends the scope by their union" $ property $ do
+      SomeCtx ctx <- genCtx
+      PatIn bs <- genNameBinderList ctx
+      pure $ withCtx ctx $ \scope ->
+        let bound = Foil.fromNameBindersList bs
+            allBound = Foil.mergeNameBinders (Foil.fromNameBindersList (ctxChain ctx)) bound
+            ids names = map Foil.nameId (Foil.nameSetToList names)
+            extended = Foil.extendScopeBinders bound scope
+         in conjoin
+              [ ids (Foil.nameSetOfBinders bound) === sort (nameBinderListNames bs)
+              , ids (Foil.scopeToNameSet extended) === ids (Foil.nameSetOfBinders allBound)
+              , ids (Foil.scopeToNameSet extended) === ids (Foil.scopeToNameSet (Foil.extendScopePattern bs scope))
+              ]
 
   describe "CoSinkable" $ do
     describe "NameBinder" $ coSinkableSpec nameBinderNames genNameBinder extensionByCoercion

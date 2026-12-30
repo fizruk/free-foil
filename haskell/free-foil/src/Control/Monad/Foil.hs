@@ -136,6 +136,8 @@ module Control.Monad.Foil (
   NameBinders,
   emptyNameBinders,
   mergeNameBinders,
+  nameSetOfBinders,
+  extendScopeBinders,
   -- ** Eliminating impossible unification
   V2, absurd2,
   -- * Name maps
