@@ -216,13 +216,20 @@ foldrTelescope step (TelescopeCons label ty b rest) z =
 instance (Sinkable e, RelMonad Name e) => SinkableK (Telescope label e) where
   sinkabilityProofK = sinkabilityProofKViaCoSinkable
 
--- | Compare each type before pairing the corresponding binders.
--- Labels record spellings and do not affect α-equivalence.
+-- | Visit each type before its binder. Following Nikolai Kudasov's
+-- telescope comparison, labels record spellings. A client can read both
+-- labels when it pairs the binders.
+instance Align (Telescope label e) where
+  type Label (Telescope label e) = label
+  align _ _ c TelescopeEmpty TelescopeEmpty = Just c
+  align field step c (TelescopeCons x a u xs) (TelescopeCons y b v ys) = do
+    c' <- field c a b
+    align field step (step c' x u y v) xs ys
+  align _ _ _ _ _ = Nothing
+
+-- | Labels do not affect α-equivalence.
 instance AlphaEquiv e => MatchPattern (Telescope label e) where
-  matchUnder c TelescopeEmpty TelescopeEmpty = Just c
-  matchUnder c (TelescopeCons _ a x xs) (TelescopeCons _ b y ys)
-    | alphaEquivUnder c a b = matchUnder (pairBinders c x y) xs ys
-  matchUnder _ _ _ = Nothing
+  matchUnder = matchBy alphaEquivUnder
 
 -- | 'unifyPatterns' pairs the binders by position. 'unifyPatternsIn'
 -- additionally compares the types starting in a common outer scope.

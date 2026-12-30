@@ -1644,6 +1644,20 @@ sameShape :: (Align p, Payload p ~ NoPayload) => p n l -> p m r -> Bool
 sameShape x y = isJust (alignNames (\_ _ _ _ _ -> Shape) Shape x y)
 {-# INLINE sameShape #-}
 
+-- | Compare corresponding fields in the scopes of the preceding binders.
+-- For @(x : A, y : x)@ and @(u : A, v : u)@ the second check sees
+-- the pair @(x, u)@. The 'Align' instance determines which labels
+-- affect shape.
+--
+-- @since 0.7.0
+matchBy
+  :: Align p
+  => (forall a b. Correspondence a b -> Payload p a -> Payload p b -> Bool)
+  -> Correspondence n m -> p n l -> p m r -> Maybe (Correspondence l r)
+matchBy check = align (\c a b -> if check c a b then Just c else Nothing)
+                      (\c _ x _ y -> pairBinders c x y)
+{-# INLINE matchBy #-}
+
 -- | Pair corresponding binders of two patterns without scoped fields.
 -- Use @matchUnder = matchNames@ to derive comparison from 'Align'.
 --
