@@ -19,6 +19,7 @@ spec :: Spec
 spec = do
   binderSpec
   commonBinderSpec
+  commonPatternSpec
   telescopeSpec
   it "substitutePattern checks the count even when the body ignores the binder" $
     withFresh emptyScope $ \x ->
@@ -146,6 +147,76 @@ commonBinderSpec = describe "withCommonBinder" $ do
         nameId z `shouldBe` 7
         (lookupSubst left (nameOf x), lookupSubst right (nameOf y)) `shouldBe` (z, z)
         (nullSubstEntries left, nullSubstEntries right) `shouldBe` (True, False)
+
+-- A weakened identity supplies a second binder with id 0. In (x₀,y₀)
+-- only y₀ remains visible, but both positions matter on the other side.
+commonPatternSpec :: Spec
+commonPatternSpec = describe "opening two patterns" $ do
+  it "pairs positions even when a left binder is hidden" $
+    withFresh emptyScope $ \x ->
+    withFreshIn (NameRange 1 1) emptyScope $ \u ->
+    withFresh (extendScope u emptyScope) $ \v ->
+      case sink ident of
+        ScopedAST y (Var varY) -> do
+          let xs = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+              ys = NameBinderListCons u (NameBinderListCons v NameBinderListEmpty)
+              short = NameBinderListCons u NameBinderListEmpty
+          withCommonNames emptyScope xs ys (\fresh inner left right ->
+            let a = lookupSubst right (sink (nameOf u))
+                b = lookupSubst right (nameOf v)
+             in (namesOfPattern (patternOf fresh) == [a,b], a /= b,
+                 lookupSubst left varY == b, member a inner && member b inner))
+            `shouldBe` Just (True, True, True, True)
+          withCommonNames emptyScope xs short (\_ _ _ _ -> error "unequal lengths")
+            `shouldBe` (Nothing :: Maybe ())
+        _ -> expectationFailure "expected the identity"
+
+  it "removes an earlier right entry when the last binder keeps its id" $
+    withFreshIn (NameRange 1 1) emptyScope $ \u ->
+    withFreshIn (NameRange 0 0) (extendScope u emptyScope) $ \v ->
+    withFresh emptyScope $ \x ->
+      case sink ident of
+        ScopedAST y (Var varY) ->
+          let xs = NameBinderListCons u (NameBinderListCons v NameBinderListEmpty)
+              ys = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+           in withCommonNames emptyScope xs ys (\_ _ left right ->
+                (nullSubstEntries left, nullSubstEntries right, nameId (lookupSubst right varY)))
+                `shouldBe` Just (True, True, 0)
+        _ -> expectationFailure "expected the identity"
+
+  it "checks dependent fields before retaining or refreshing the left telescope" $
+    withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+      in withFresh scope $ \x ->
+         withFresh (extendScope x scope) $ \y ->
+         withFreshIn (NameRange 2 2) scope $ \u ->
+         withFreshIn (NameRange 1 1) (extendScope u scope) $ \v -> do
+           let xs = TelescopeCons "x" (nameOf a) x (TelescopeCons "y" (nameOf x) y TelescopeEmpty)
+               ys ty = TelescopeCons "u" (nameOf a) u (TelescopeCons "v" ty v TelescopeEmpty)
+               pack :: Telescope String Name n l -> Name l -> ScopedAST (Telescope String Name) ExprF n
+               pack tel w = ScopedAST tel (Var w)
+           withCommonPatternBy correspond (\_ _ _ -> error "rebuilt a fresh field") scope xs
+             (ys (nameOf u)) (\fresh _ left right ->
+               case patternOf fresh of
+                 TelescopeCons l _ _ (TelescopeCons r ty _ TelescopeEmpty) ->
+                   (l, r, nameId ty, nullSubstEntries left, nameId (lookupSubst right (nameOf v)))
+                 _ -> error "expected two declarations")
+             `shouldBe` (Just ("x", "y", 1, True, 2) :: Maybe (String, String, Id, Bool, Id))
+           withCommonPatternBy correspond (\_ _ _ -> error "rebuilt a fresh field") scope xs
+             (ys (sink (nameOf a))) (\_ _ _ _ -> error "different second types")
+             `shouldBe` (Nothing :: Maybe ())
+           -- Weakening into {0,1} forces x₁ to move to 2, then y₂ to 3.
+           let larger = extendScope x scope
+           case (sink (pack xs (nameOf y)), sink (pack (ys (nameOf u)) (sink (nameOf u)))) of
+             (ScopedAST p (Var z), ScopedAST q (Var w)) ->
+               withCommonPatternBy correspond (\_ -> lookupSubst) larger p q (\fresh _ left right ->
+                 case patternOf fresh of
+                   TelescopeCons _ ty b (TelescopeCons _ dep c TelescopeEmpty) ->
+                     [nameId ty, nameId (nameOf b), nameId dep, nameId (nameOf c),
+                      nameId (lookupSubst left z), nameId (lookupSubst right w)]
+                   _ -> error "expected two declarations")
+                 `shouldBe` (Just [0,2,2,3,3,2] :: Maybe [Id])
+             _ -> expectationFailure "expected two variable bodies"
 
 -- A small instance of the dependent context in Renata Shakirova and
 -- Nikolai Kudasov's free-foil-NBE example. Types here are variables.

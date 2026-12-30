@@ -434,14 +434,21 @@ patternOf (UnsafeFreshPattern p) = p
 --
 -- @since 0.7.0
 checkFreshPattern :: CoSinkable p => Scope n -> p n l -> Maybe (FreshPattern p n l)
-checkFreshPattern scope p
-  | go scope (nameBinderListOf p) = Just (UnsafeFreshPattern p)
-  | otherwise = Nothing
+checkFreshPattern scope p = fst <$> checkFreshPatternScope scope p
+
+-- | Keep the scope reached by the freshness check for 'withCommonPatternBy'.
+--
+-- @since 0.7.0
+checkFreshPatternScope
+  :: CoSinkable p => Scope n -> p n l -> Maybe (FreshPattern p n l, Scope l)
+checkFreshPatternScope scope p = do
+  inner <- go scope (nameBinderListOf p)
+  pure (UnsafeFreshPattern p, inner)
   where
-    go :: Scope i -> NameBinderList i j -> Bool
-    go _ NameBinderListEmpty = True
+    go :: Scope i -> NameBinderList i j -> Maybe (Scope j)
+    go s NameBinderListEmpty = Just s
     go s (NameBinderListCons b bs) = case classifyBinder s b of
-      Shadows _ -> False
+      Shadows _ -> Nothing
       Fresh _ -> go (extendScope b s) bs
 
 -- | Starting from a distinct scope, each fresh step preserves distinctness.
@@ -511,6 +518,64 @@ withOpenedPattern scope env field p k =
   withSubstitutedPattern field scope env p $ \env' out inner ->
     k (UnsafeFreshPattern out) inner env'
 {-# INLINE withOpenedPattern #-}
+
+-- | Open matching patterns without scoped fields in a common scope.
+-- For @(x₀, y₀)@ and @(u₁, v₂)@, the first binder on the left is
+-- hidden. The first binder on the right still needs its own position.
+-- Use 'lookupSubst' on each side to rename the variables in its body.
+--
+-- @since 0.7.0
+withCommonNames
+  :: (Distinct n, CoSinkable p, Align p, Payload p ~ NoPayload)
+  => Scope n -> p n l -> p n r
+  -> (forall m. DExt n m => FreshPattern p n m -> Scope m
+      -> Substitution Name l m -> Substitution Name r m -> a)
+  -> Maybe a
+withCommonNames = withCommonPatternBy (\_ x _ -> case x of {})
+                                     (\_ _ x -> case x of {})
+{-# INLINE withCommonNames #-}
+
+-- | Check the two patterns with 'matchBy' before opening either one.
+-- Return 'Nothing' on a shape or field mismatch. The field comparison
+-- must justify keeping the left fields for both bodies. Keep the left
+-- labels and, when all binders are fresh, the entire left pattern.
+--
+-- Otherwise refresh the left pattern in binding order. The second
+-- callback must rename a field without capture, using the renaming of
+-- its prefix. For a telescope of names, for example, use
+-- @withCommonPatternBy correspond (\_ -> lookupSubst)@.
+--
+-- @since 0.7.0
+withCommonPatternBy
+  :: forall p n l r a. (Distinct n, CoSinkable p, Align p)
+  => (forall i j. Correspondence i j -> Payload p i -> Payload p j -> Bool)
+  -> (forall i j. Distinct j => Scope j -> Substitution Name i j -> Payload p i -> Payload p j)
+  -> Scope n -> p n l -> p n r
+  -> (forall m. DExt n m => FreshPattern p n m -> Scope m
+      -> Substitution Name l m -> Substitution Name r m -> a)
+  -> Maybe a
+withCommonPatternBy check rename scope left right k = do
+  _ <- matchBy check identity left right
+  case checkFreshPatternScope scope left of
+    Just (fresh, inner) -> withFreshPatternExt fresh $
+      finish fresh inner identitySubst
+    Nothing -> withOpenedPattern scope identitySubst rename left finish
+  where
+    finish :: DExt n m => FreshPattern p n m -> Scope m -> Substitution Name l m -> Maybe a
+    finish fresh inner env = do
+      other <- assign (sink identitySubst) (nameBinderListOf right)
+                      (namesOfPattern (patternOf fresh))
+      pure (k fresh inner env other)
+
+    -- Only the fresh output exposes every position in its final scope.
+    -- As in Renata Shakirova and Nikolai Kudasov's free-foil-NBE,
+    -- pair the other binders by position.
+    assign :: Substitution Name i m -> NameBinderList i j -> [Name m]
+           -> Maybe (Substitution Name j m)
+    assign s NameBinderListEmpty [] = Just s
+    assign s (NameBinderListCons b bs) (x:xs) = assign (addRename s b x) bs xs
+    assign _ _ _ = Nothing
+{-# INLINE withCommonPatternBy #-}
 
 -- | Rename a given pattern into a fresh version of it to extend a given scope.
 --
