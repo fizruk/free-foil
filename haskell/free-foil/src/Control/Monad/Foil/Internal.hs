@@ -341,6 +341,56 @@ tryWithFreshIn range (UnsafeScope rawScope) cont =
     Nothing   -> Nothing
     Just name -> Just (unsafeAssertFresh (UnsafeNameBinder (UnsafeName name)) cont)
 
+-- | Open a binder in the output scope @o@. The continuation receives
+-- the fresh binder, the extended output scope @l@, and a function @under@
+-- that extends a substitution from @i@ to @o@ into one from @j@ to @l@.
+-- The original body stays in @j@. An evaluator can visit it directly
+-- with @under env@, without first renaming the whole body.
+--
+-- Consider @λx. z x@. The environment maps @z@ (id 0) to @a@ (id 1).
+-- The stored binder @x@ also has id 1. We must choose a different name
+-- for the parameter so that the lambda does not capture @a@.
+-- Here we look up the two variables of the body separately.
+--
+-- >>> import Control.Monad.Free.Foil (AST(..))
+-- >>> import Control.Monad.Free.Foil.Example
+-- >>> :{
+-- withFresh emptyScope $ \z ->
+--   let s = extendScope z emptyScope
+--   in withFresh s $ \x -> withFresh s $ \a ->
+--        let env = addSubst voidSubst z (Var (nameOf a))
+--        in withOpenedBinder (extendScope a s) x $ \fresh _ under ->
+--             let value = lookupSubst (under env)
+--                 body = AppE (value (sink (nameOf z))) (value (nameOf x))
+--             in putStrLn (ppExpr (LamE (binderOf fresh) body))
+-- :}
+-- λx2. (x1 x2)
+--
+-- The argument now refers to the parameter @x2@. The function @x1@
+-- still refers to @a@. Always use @under@, even if the binder keeps
+-- its id. In the input scope the binder may shadow an earlier entry
+-- for that id, which @under@ must then remove.
+--
+-- The example follows Renata Shakirova and Nikolai Kudasov's treatment
+-- of binders in free-foil-NBE.
+--
+-- @since 0.7.0
+{-# INLINE withOpenedBinder #-}
+withOpenedBinder
+  :: Distinct o
+  => Scope o
+  -> NameBinder i j
+  -> (forall l. DExt o l
+      => FreshBinder o l -> Scope l
+      -> (forall e. (Sinkable e, InjectName e)
+          => Substitution e i o -> Substitution e j l)
+      -> r)
+  -> r
+-- As in 'withRefreshedPattern', the substitution extension of Peyton
+-- Jones and Marlow's Rapier masks a shadow even when the name is kept.
+withOpenedBinder scope b k = refreshBinder scope b $ \y ->
+  k (UnsafeFreshBinder y) (extendScope y scope) (\env -> addRename (sink env) b (nameOf y))
+
 -- | Rename a given pattern into a fresh version of it to extend a given scope.
 --
 -- This is similar to 'withRefreshedPattern', except here renaming always takes place.

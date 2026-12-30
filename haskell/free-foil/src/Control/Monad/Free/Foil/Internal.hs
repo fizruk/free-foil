@@ -100,6 +100,56 @@ instance Foil.InjectName (AST binder sig) where
 
 -- * Substitution
 
+-- | Open a scoped term, refreshing the binder and its bound occurrences
+-- together. If the name is absent from the outer scope, we reuse the
+-- body without traversing it. The continuation receives the fresh binder,
+-- the extended scope, and the body in that scope. Its 'Foil.DExt' constraint
+-- lets us weaken outer variables with 'Foil.sink'. Binders inside the returned
+-- body may still shadow them.
+--
+-- For example, suppose we want to check @λx. x@ in a context containing
+-- @a : A@. We expect the parameter to have type @B@. We allocated @x@
+-- and @a@ independently in the empty scope, so both have id 0.
+-- Weakening the lambda with 'Foil.sink' leaves the binder unchanged.
+-- Extending the context directly with that binder would overwrite @a@.
+--
+-- >>> import Control.Monad.Foil
+-- >>> import Control.Monad.Free.Foil.Example (ExprF)
+-- >>> :set -XDataKinds
+-- >>> :{
+-- withFresh emptyScope $ \a ->
+--   let ident :: ScopedAST NameBinder ExprF VoidS
+--       ident = withFresh emptyScope $ \x -> ScopedAST x (Var (nameOf x))
+--       scope = extendScope a emptyScope
+--       ctx = insertNameBinder a "A" emptyNameMap
+--   in withScoped scope (sink ident) $ \fresh _ body ->
+--        let ctx' = addNameBinder fresh "B" ctx
+--        in case body of
+--             Var x -> (lookupName (sink (nameOf a)) ctx', lookupName x ctx')
+--             _ -> error "expected a variable"
+-- :}
+-- ("A","B")
+--
+-- Here 'Foil.sink' weakens the outer reference to @a@ for the first lookup.
+-- The second lookup uses the variable from the returned body. If we
+-- refreshed only the binder, the old occurrence of @x@ would still
+-- have id 0 and refer to @a@.
+--
+-- When carrying a substitution, use 'Foil.withOpenedBinder' instead.
+-- This operation follows Rzk's @withScopedT@.
+--
+-- @since 0.7.0
+{-# INLINE withScoped #-}
+withScoped
+  :: (Bifunctor sig, Foil.Distinct n)
+  => Foil.Scope n
+  -> ScopedAST Foil.NameBinder sig n
+  -> (forall l. Foil.DExt n l => Foil.FreshBinder n l -> Foil.Scope l -> AST Foil.NameBinder sig l -> r)
+  -> r
+withScoped scope (ScopedAST b body) k =
+  Foil.withOpenedBinder scope b $ \fresh inner under ->
+    k fresh inner (substitute inner (under Foil.identitySubst) body)
+
 -- | Substitution for free (scoped monads).
 --
 -- The substitution reaches the payloads of the binders too
