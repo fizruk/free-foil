@@ -143,6 +143,10 @@ spec = do
           rejected (scopeUnionRight u)
           rejected (scopeUnionWhole u)
 
+  describe "binder order" $
+    it "rejects a binder set as a positional pattern" $
+      rejected (nameBinderListOf (emptyNameBinders :: NameBinders VoidS VoidS))
+
   describe "binder evidence in a name map" $ do
     it "cannot coerce a stored binder to either witness" $ do
       rejected (coerce :: NameBinder n l -> FreshBinder n l)

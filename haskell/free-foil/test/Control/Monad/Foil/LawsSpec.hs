@@ -27,12 +27,6 @@ genNames ctx = case ctxNames ctx of
 genNameSet :: Ctx n -> Gen (Foil.NameSet n)
 genNameSet ctx = Foil.nameSetFromList <$> sublistOf (ctxNames ctx)
 
--- | Unordered sets of binders, from a list.
-genNameBinders :: GenPattern Foil.NameBinders
-genNameBinders ctx = do
-  PatIn binders <- genNameBinderList ctx
-  pure (PatIn (Foil.fromNameBindersList binders))
-
 -- | The wildcard pattern.
 genU2 :: GenPattern U2
 genU2 ctx = withCtx ctx $ \_ -> pure (PatIn U2)
@@ -73,7 +67,6 @@ spec = do
   describe "CoSinkable" $ do
     describe "NameBinder" $ coSinkableSpec nameBinderNames genNameBinder extensionByCoercion
     describe "NameBinderList" $ coSinkableSpec nameBinderListNames genNameBinderList extensionByCoercion
-    describe "NameBinders" $ coSinkableSpec patternRawNames genNameBinders extensionByCoercion
     describe "U2" $ coSinkableSpec (const []) genU2 (\_ _ -> Holds)
 
   describe "UnifiablePattern" $ do

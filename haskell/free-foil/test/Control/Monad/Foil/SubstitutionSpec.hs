@@ -14,6 +14,25 @@ import           Test.Hspec
 spec :: Spec
 spec = do
   entriesSpec
+  describe "addSubstPattern after refreshing" $ do
+    it "keeps the first argument when only the first binder moves" $
+      withFresh emptyScope $ \x ->
+      withFresh (extendScope x emptyScope) $ \y ->
+      withFreshIn (NameRange 3 3) (extendScope x emptyScope) $ \z ->
+        let bs = NameBinderListCons x (NameBinderListCons y NameBinderListEmpty)
+            ordered = nameBindersList (fromNameBindersList bs)
+            body = sink (nameOf x)
+            scope = extendScope z (extendScope x emptyScope)
+            a = sink (nameOf x)
+            b = nameOf z
+         in withRefreshedPattern scope ordered $ \extend pat _ -> do
+              map nameId (namesOfPattern pat) `shouldBe` [4,1]
+              case lookupSubst (extend voidSubst) body of
+                VarE v -> case addSubstPattern identitySubst pat [VarE a, VarE b] of
+                  Right env | VarE result <- lookupSubst env v -> result `shouldBe` a
+                  _ -> expectationFailure "expected two arguments and a variable"
+                _ -> expectationFailure "expected a variable"
+
   describe "addSubstList" $ do
     it "checks the list spine and leaves each argument lazy" $
       withFresh emptyScope $ \x -> do
@@ -41,6 +60,11 @@ spec = do
             image "x" `shouldBe` Left Missing
             image "xy" `shouldBe` Right (Just 'y')
             image "xyz" `shouldBe` Left Surplus
+            withRefreshedPattern emptyScope pair $ \extend rebuilt _ -> do
+              map nameId (namesOfPattern rebuilt) `shouldBe` [0,1]
+              case lookupSubst (extend voidSubst) v of
+                VarE v' -> nameId v' `shouldBe` 1
+                _ -> expectationFailure "expected the inner variable"
           _ -> expectationFailure "expected the identity"
 
 entriesSpec :: Spec

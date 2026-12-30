@@ -538,7 +538,7 @@ coSinkableLaws binders = CoSinkableLaws
 -- order of 'withPattern'.
 data CoSinkLaw
   = CoSinkIdentity | CoSinkComposition | CoSinkExtension | CoSinkBinders
-  | WithPatternOrder | NameBinderListOfOrder
+  | WithPatternOrder | NameBinderListOfOrder | RebuiltOrder
   deriving (Eq, Show, Enum, Bounded)
 
 -- | 'withPattern' visits the binders of a pattern in the order of its
@@ -556,9 +556,23 @@ nameBinderListOfLaw p =
   counterexample "nameBinderListOf on the left, the order of withPattern on the right" $
     nameBinderListNames (nameBinderListOf p) === patternRawNames p
 
+-- | Traversing the rebuilt pattern recovers the replacements in the
+-- order supplied. Refreshing just the first binder of [0,1] in {0,3}
+-- gives [4,1], which a set would enumerate as [1,4].
+rebuiltOrderLaw :: CoSinkable p => PatternCase p -> Property
+rebuiltOrderLaw (PatternCase (Chain' _ _ target _ _ _) pat) =
+  withCtx target $ \scope -> withPattern
+    (\s b k -> withRefreshed s (nameOf b) $ \b' ->
+        k (RawNames (nameId (nameOf b') :)) b')
+    (RawNames id)
+    (\(RawNames f) (RawNames g) -> RawNames (f . g))
+    scope
+    pat
+    (\(RawNames f) pat' _ -> counterexample "supplied binders on the left, rebuilt on the right" $
+        f [] === patternRawNames pat')
+
 -- | All laws of 'coSinkabilityProof' for a pattern type, along each class
--- of renamings, the law of the traversal order of 'withPattern', and the
--- agreement of 'nameBinderListOf' with it.
+-- of renamings, and the order of traversal, enumeration, and rebuilding.
 coSinkableSpec
   :: CoSinkable p
   => PatternNames p -> GenPattern p -> (RenamingClass -> CoSinkLaw -> Verdict) -> Spec
@@ -569,6 +583,8 @@ coSinkableSpec binders genPat verdict = do
   law (verdict Inclusions NameBinderListOfOrder) "nameBinderListOf lists the binders in the order of withPattern" $
     forAllShow (genPatternCase genPat Inclusions) (showPatternCase binders) $
       \(PatternCase _ p) -> nameBinderListOfLaw p
+  law (verdict Inclusions RebuiltOrder) "withPattern preserves the order of replacement binders" $
+    forAllShow (genPatternCase genPat Inclusions) (showPatternCase binders) rebuiltOrderLaw
   forM_ allRenamingClasses $ \cls -> describe ("along " <> show cls) $
     forM_ [CoSinkIdentity, CoSinkComposition, CoSinkExtension, CoSinkBinders] $ \name ->
       law (verdict cls name) (show name) $
@@ -580,6 +596,7 @@ coSinkableSpec binders genPat verdict = do
     lawOf CoSinkExtension   = coSinkExtension laws
     lawOf CoSinkBinders     = coSinkBinders laws
     lawOf WithPatternOrder  = \(PatternCase _ p) -> withPatternOrderLaw binders p
+    lawOf RebuiltOrder = rebuiltOrderLaw
     lawOf NameBinderListOfOrder = \(PatternCase _ p) -> nameBinderListOfLaw p
 
 -- * Laws of 'UnifiablePattern'
@@ -657,9 +674,8 @@ data Verdict
   | ByDesign String
 
 -- | The verdicts for a pattern type whose 'coSinkabilityProof' returns a
--- coercion as the extended renaming, as those of 'NameBinder',
--- 'NameBinders' and 'NameBinderList' do. Such a renaming extends @f@ only
--- when @f@ is an inclusion.
+-- coercion as the extended renaming, as those of 'NameBinder' and
+-- 'NameBinderList' do. Such a renaming extends @f@ only on inclusions.
 extensionByCoercion :: RenamingClass -> CoSinkLaw -> Verdict
 extensionByCoercion Inclusions _ = Holds
 extensionByCoercion _ CoSinkExtension = ByDesign
