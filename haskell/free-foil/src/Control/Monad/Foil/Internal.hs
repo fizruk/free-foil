@@ -2472,10 +2472,11 @@ instance CoSinkable NameBinder where
     withBinder scope binder $ \f binder' ->
       cont f binder' (extendScope binder' scope)
 
--- * Safe substitions
+-- * Safe substitutions
 
 -- | A substitution is a mapping from names in scope @i@
--- to expressions @e o@ in scope @o@.
+-- to expressions @e o@ in scope @o@. For names without an explicit
+-- entry, 'lookupSubst' returns the variable with the same id.
 --
 -- @since 0.0.1
 newtype Substitution (e :: S -> Type) (i :: S) (o :: S) =
@@ -2493,7 +2494,7 @@ lookupSubst (UnsafeSubstitution env) (UnsafeName name) =
         Nothing -> injectName (UnsafeName name)
 
 -- | Look a name up in a substitution, with one continuation for a name the
--- substitution maps and another for a name it leaves as it is. Unlike
+-- substitution stores explicitly and another for a name without an entry. Unlike
 -- 'lookupSubst', it needs no 'InjectName', and the caller can tell the two
 -- cases apart.
 --
@@ -2508,30 +2509,47 @@ lookupSubstWith unmapped mapped (UnsafeSubstitution env) (UnsafeName name) =
     Just ex -> mapped ex
     Nothing -> unmapped (UnsafeName name)
 
--- | Map the values of a substitution. The names it leaves as they are stay
--- so.
+-- | Transform the explicit entries. When a name has no entry,
+-- 'lookupSubst' still injects it directly into the result type.
+-- For example, mapping @\\v -> AppE v v@ over an empty substitution
+-- leaves @x@ alone. An explicit @x ↦ x@ becomes @x ↦ x x@.
 --
--- >>> withFresh emptyScope $ \x -> lookupSubstWith (const Nothing) (Just . getConst) (mapSubst (Const . succ . getConst) (addSubst voidSubst x (Const 'a'))) (nameOf x)
+-- >>> withFresh emptyScope $ \x -> lookupSubstWith (const Nothing) (Just . getConst) (mapSubstEntries (Const . succ . getConst) (addSubst voidSubst x (Const 'a'))) (nameOf x)
 -- Just 'b'
+--
+-- @since 0.7.0
+{-# INLINE mapSubstEntries #-}
+mapSubstEntries :: (e o -> e' o) -> Substitution e i o -> Substitution e' i o
+mapSubstEntries f (UnsafeSubstitution env) = UnsafeSubstitution (IntMap.map f env)
+
+-- | Alias for 'mapSubstEntries'.
 --
 -- @since 0.7.0
 {-# INLINE mapSubst #-}
 mapSubst :: (e o -> e' o) -> Substitution e i o -> Substitution e' i o
-mapSubst f (UnsafeSubstitution env) = UnsafeSubstitution (IntMap.map f env)
+mapSubst = mapSubstEntries
 
--- | Identity substitution maps all names to expresion-variables.
+-- | Identity substitution maps each name to the corresponding variable.
 --
 -- @since 0.0.1
 identitySubst
   :: InjectName e => Substitution e i i
 identitySubst = UnsafeSubstitution IntMap.empty
 
--- | Whether a substitution maps every name to itself (see 'addRename',
--- which deletes identity renames, so this is one null test).
+-- | Does the substitution have no explicit entries? If so, ordinary
+-- lookup returns each variable unchanged. The converse need not hold.
+-- 'addSubst' stores even an identity mapping, whereas 'addRename'
+-- removes the entry when the ids agree.
+--
+-- @since 0.7.0
+nullSubstEntries :: Substitution e i o -> Bool
+nullSubstEntries (UnsafeSubstitution env) = IntMap.null env
+
+-- | Alias for 'nullSubstEntries'.
 --
 -- @since 0.4.0
 nullSubst :: Substitution e i o -> Bool
-nullSubst (UnsafeSubstitution env) = IntMap.null env
+nullSubst = nullSubstEntries
 
 -- | An empty substitution from an empty scope.
 --
@@ -2539,7 +2557,17 @@ nullSubst (UnsafeSubstitution env) = IntMap.null env
 voidSubst :: Substitution e VoidS n
 voidSubst = UnsafeSubstitution IntMap.empty
 
--- | Extend substitution with a particular mapping.
+-- | Store a value without evaluating it, even if it is a variable
+-- with the same id as the binder. For a known renaming use 'addRename'
+-- if an implicit identity is appropriate. For example, when already
+-- inspecting a term of "Control.Monad.Foil.Example", we can write
+--
+-- > case arg of
+-- >   VarE y -> addRename env b y
+-- >   _      -> addSubst env b arg
+--
+-- This case split forces a delayed argument even if the body ignores
+-- the binder. Use 'addSubst' directly to keep the argument lazy.
 --
 -- @since 0.0.1
 {-# INLINABLE addSubst #-}

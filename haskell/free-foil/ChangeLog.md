@@ -27,6 +27,7 @@ Fixes:
 
 New:
 
+- `mapSubstEntries` and `nullSubstEntries` operate on the explicit entries of a substitution. The aliases `mapSubst` and `nullSubst` remain available. An explicit `x ↦ x` counts as an entry.
 - `insertNameBindersWith` computes an entry for each binder. For a separate list of entries, `insertNameBinders` reports `Missing` or `Surplus`. Repeated ids consume one entry per occurrence.
 - `withOpenedTelescope` lets an evaluator use the value of a binder’s type both in the rebuilt telescope and in the context for the next declaration.
 - Open a pattern of names with `withOpenedNames` to extend several substitutions under the same binders. For a pattern with scoped fields, use `withOpenedPattern` with the substitution for those fields.
