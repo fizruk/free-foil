@@ -20,6 +20,7 @@ Fixes:
 
 New:
 
+- `withScoped` opens a `ScopedAST NameBinder sig` under a fresh binder, renaming bound occurrences when necessary. Use `withOpenedBinder` to extend a substitution and visit the original body instead.
 - `Payload`, an associated type of `CoSinkable`: the fields of a pattern indexed by its own scope. It defaults to `NoPayload`.
 - `withMappedPattern`, a method of `CoSinkable`: rebuild a pattern through a map of the names outside it (a renaming, a substitution or an environment), mapping each payload with the map reached before its binder. The default, for patterns without payloads, refreshes the binders as `withRefreshedPattern` does and costs the same. `Telescope` implements it.
 - `withSubstitutedPattern`, `refreshBinder` and `freshBinder`, for calling `withMappedPattern` with a substitution.

@@ -7,6 +7,7 @@ module Control.Monad.Free.Foil (
   -- * Terms
   AST(..),
   ScopedAST(..),
+  withScoped,
 
   -- * Substitution
   substitute,
