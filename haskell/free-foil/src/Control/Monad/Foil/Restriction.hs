@@ -1,8 +1,13 @@
-{-# LANGUAGE DataKinds       #-}
-{-# LANGUAGE KindSignatures  #-}
-{-# LANGUAGE MonoLocalBinds  #-}
-{-# LANGUAGE RankNTypes      #-}
-{-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE DataKinds            #-}
+{-# LANGUAGE FlexibleContexts     #-}
+{-# LANGUAGE FlexibleInstances    #-}
+{-# LANGUAGE KindSignatures       #-}
+{-# LANGUAGE MonoLocalBinds       #-}
+{-# LANGUAGE RankNTypes           #-}
+{-# LANGUAGE RoleAnnotations      #-}
+{-# LANGUAGE ScopedTypeVariables  #-}
+{-# LANGUAGE TypeApplications     #-}
+{-# LANGUAGE TypeOperators        #-}
 
 -- | Restrict a value to a smaller scope with 'restrictTo' or 'restrictToAll'.
 -- For example, restricting @f x x@ to the scope of @f@ fails with @x@.
@@ -13,12 +18,17 @@ module Control.Monad.Foil.Restriction
   ( Restrictable (..)
   , restrictTo
   , restrictToAll
+  , grestrictOne
+  , grestrictAll
+  , gsupportOf
   , Target
   , project
   , scopeOf
   ) where
 
 import qualified Data.IntSet as IntSet
+import Data.Kind (Type)
+import Generics.Kind
 
 import Control.Monad.Foil.Internal
   ( DExt, Name (UnsafeName), NameSet (UnsafeNameSet), S, Scope (UnsafeScope)
@@ -141,3 +151,73 @@ instance Restrictable NameSet where
     where
       missing = IntSet.difference used kept
   supportOf = id
+
+-- | Restrict independent fields from left to right, stopping at the first
+-- failure. For example, given @deriveGenericK ''Entry@ for the record below,
+-- we can use all three operations or just 'grestrictAll'.
+--
+-- > data Entry n = Entry Int (Name n) (NameSet n)
+-- > instance Restrictable Entry where
+-- >   restrictOne = grestrictOne
+-- >   restrictAll = grestrictAll
+-- >   supportOf = gsupportOf
+--
+-- @since 0.7.0
+grestrictOne
+  :: forall e n l. (GenericK e, GRestrictable (RepK e))
+  => Target n l -> e l -> Either (Name l) (e n)
+grestrictOne t x = toK @_ @e @(n :&&: LoT0) <$>
+  fieldsOne t (fromK @_ @e @(l :&&: LoT0) x)
+
+-- | Collect the missing names from all fields. On success rebuild the
+-- record from the restricted fields, copying scope-independent fields.
+-- Use a handwritten instance if the fields must change together.
+--
+-- @since 0.7.0
+grestrictAll
+  :: forall e n l. (GenericK e, GRestrictable (RepK e))
+  => Target n l -> e l -> Either (NameSet l) (e n)
+grestrictAll t x = toK @_ @e @(n :&&: LoT0) <$>
+  fieldsAll t (fromK @_ @e @(l :&&: LoT0) x)
+
+-- | Take the union of the supports of the fields.
+--
+-- @since 0.7.0
+gsupportOf
+  :: forall e l. (GenericK e, GRestrictable (RepK e))
+  => e l -> NameSet l
+gsupportOf x = fieldsSupport (fromK @_ @e @(l :&&: LoT0) x)
+
+class GRestrictable (p :: LoT (S -> Type) -> Type) where
+  fieldsOne :: Target n l -> p (l :&&: LoT0) -> Either (Name l) (p (n :&&: LoT0))
+  fieldsAll :: Target n l -> p (l :&&: LoT0) -> Either (NameSet l) (p (n :&&: LoT0))
+  fieldsSupport :: p (l :&&: LoT0) -> NameSet l
+
+instance GRestrictable p => GRestrictable (M1 i meta p) where
+  fieldsOne t (M1 x) = M1 <$> fieldsOne t x
+  fieldsAll t (M1 x) = M1 <$> fieldsAll t x
+  fieldsSupport (M1 x) = fieldsSupport x
+
+instance GRestrictable U1 where
+  fieldsOne _ U1 = Right U1
+  fieldsAll _ U1 = Right U1
+  fieldsSupport _ = emptyNameSet
+
+instance GRestrictable (Field (Kon a)) where
+  fieldsOne _ (Field x) = Right (Field x)
+  fieldsAll _ (Field x) = Right (Field x)
+  fieldsSupport _ = emptyNameSet
+
+instance Restrictable e => GRestrictable (Field (Kon e :@: Var0)) where
+  fieldsOne t (Field x) = Field <$> restrictOne t x
+  fieldsAll t (Field x) = Field <$> restrictAll t x
+  fieldsSupport (Field x) = supportOf x
+
+instance (GRestrictable p, GRestrictable q) => GRestrictable (p :*: q) where
+  fieldsOne t (x :*: y) = (:*:) <$> fieldsOne t x <*> fieldsOne t y
+  fieldsAll t (x :*: y) = case (fieldsAll t x, fieldsAll t y) of
+    (Left a, Left b) -> Left (a <> b)
+    (Left a, _) -> Left a
+    (_, Left b) -> Left b
+    (Right a, Right b) -> Right (a :*: b)
+  fieldsSupport (x :*: y) = fieldsSupport x <> fieldsSupport y
