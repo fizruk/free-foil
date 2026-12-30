@@ -138,11 +138,21 @@ instance UnifiablePattern Pattern where
 
 -- | Do two patterns consist of the same constructors, nested in the same way?
 samePatternShape :: Pattern n l -> Pattern n' l' -> Bool
-samePatternShape PatternWildcard PatternWildcard = True
-samePatternShape (PatternVar _) (PatternVar _) = True
-samePatternShape (PatternPair l r) (PatternPair l' r') =
-  samePatternShape l l' && samePatternShape r r'
-samePatternShape _ _ = False
+samePatternShape = sameShape
+
+-- Match the left components first. Their binders are in scope in the
+-- right components.
+instance Align Pattern where
+  type Label Pattern = ()
+  align _ _ c PatternWildcard PatternWildcard = Just c
+  align _ step c (PatternVar x) (PatternVar y) = Just (step c () x () y)
+  align field step c (PatternPair x y) (PatternPair x' y') = do
+    c' <- align field step c x x'
+    align field step c' y y'
+  align _ _ _ _ _ = Nothing
+
+instance MatchPattern Pattern where
+  matchUnder = matchNames
 
 instance InjectName Expr where
   injectName = VarE
@@ -517,15 +527,6 @@ unsafeEqExpr e1 e2 = case (e1, e2) of
   (ProductE l r, ProductE l' r') -> unsafeEqExpr l l' && unsafeEqExpr r r'
   (UniverseE, UniverseE) -> True
   _ -> False
-
--- | Match both components of a pair from left to right.
-instance MatchPattern Pattern where
-  matchUnder c PatternWildcard PatternWildcard = Just c
-  matchUnder c (PatternVar x) (PatternVar y) = Just (pairBinders c x y)
-  matchUnder c (PatternPair x y) (PatternPair x' y') = do
-    c' <- matchUnder c x x'
-    matchUnder c' y y'
-  matchUnder _ _ _ = Nothing
 
 -- | Following Nikolai Kudasov's comparison of free foil terms, compare
 -- bodies in their own scopes, pairing the binders of matching patterns.

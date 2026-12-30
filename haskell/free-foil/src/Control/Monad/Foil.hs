@@ -131,6 +131,10 @@ module Control.Monad.Foil (
   identity,
   pairBinders,
   correspond,
+  Align(..),
+  alignNames,
+  sameShape,
+  matchNames,
   MatchPattern(..),
   AlphaEquiv(..),
   -- * Sets of binders
