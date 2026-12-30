@@ -19,6 +19,21 @@ spec :: Spec
 spec = do
   binderSpec
   telescopeSpec
+  it "substitutePattern checks the count even when the body ignores the binder" $
+    withFresh emptyScope $ \x ->
+      let scope = extendScope x emptyScope
+      in withFresh scope $ \y -> do
+        let outer = nameOf x
+            body = Var (sink outer)
+            apply args = substitutePattern scope identitySubst y args body
+            delayed = error "unused argument forced"
+            keepsOuter :: Expr n -> Bool
+            keepsOuter (Var v) = nameId v == nameId outer
+            keepsOuter _ = False
+        fmap keepsOuter (apply []) `shouldBe` Left Missing
+        fmap keepsOuter (apply [delayed]) `shouldBe` Right True
+        fmap keepsOuter (apply [delayed, delayed]) `shouldBe` Left Surplus
+
   it "withOpenedNames separates repeated ids and extends two environments" $
     withFresh emptyScope $ \x ->
       case sink ident of

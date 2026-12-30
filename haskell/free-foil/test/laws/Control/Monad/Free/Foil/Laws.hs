@@ -293,7 +293,7 @@ genSubstInto sg kind o cont = case kind of
     k <- chooseInt (1, 3)
     withHintedBinders k scope $ \binders -> do
       ts <- mapM (const (genAST sg o 4)) (namesOfPattern binders)
-      let value = addSubstList identitySubst binders ts
+      let value = either (error . show) id (addSubstList identitySubst binders ts)
       cont (extendCtx o binders) (Subst Beta value (zip (namesOfPattern binders) ts))
 
 -- | Kleisli composition @s2 ⊙ s1@: substitute with @s1@, then with @s2@.

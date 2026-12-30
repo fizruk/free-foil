@@ -308,13 +308,12 @@ substitutePattern
   => Foil.Scope o                           -- ^ Resulting scope.
   -> Foil.Substitution (AST binder sig) n o -- ^ Environment mapping names in scope @n@.
   -> binder' n i                            -- ^ Binders that extend scope @n@ to scope @i@.
-  -> [AST binder sig o]                     -- ^ Terms for the bound names, in binding order ('error' if too few, extras ignored).
+  -> [AST binder sig o]                     -- ^ Exactly one term per binder, in binding order.
   -> AST binder sig i
-  -> AST binder sig o
-substitutePattern scope env binders args body =
-  substitute scope env' body
-  where
-    env' = Foil.addSubstPattern env binders args
+  -> Either Foil.ArityError (AST binder sig o)
+substitutePattern scope env binders args body = do
+  env' <- Foil.addSubstPattern env binders args
+  pure (substitute scope env' body)
 
 -- * Transformations between signatures
 

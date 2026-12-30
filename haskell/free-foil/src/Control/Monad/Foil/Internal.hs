@@ -2574,8 +2574,9 @@ addSubst
 addSubst (UnsafeSubstitution env) (UnsafeNameBinder (UnsafeName name)) ex
   = UnsafeSubstitution (IntMap.insert name ex env)
 
--- | Extend a substitution with a value for each binder of a pattern, in the
--- order the pattern binds them.
+-- | Extend a substitution with exactly one value per binder occurrence,
+-- in the order of 'nameBinderListOf'. In @(x₀, y₀)@ both binders consume
+-- an argument and the body sees the second one.
 --
 -- @since 0.2.0
 {-# INLINABLE addSubstPattern #-}
@@ -2584,22 +2585,23 @@ addSubstPattern
   => Substitution e i o
   -> binder i i'
   -> [e o]
-  -> Substitution e i' o
+  -> Either ArityError (Substitution e i' o)
 addSubstPattern subst pat = addSubstList subst (nameBinderListOf pat)
 
--- | Extend a substitution with a value for each binder of a chain, in order.
--- Fails with 'error' when the list of values is too short.
+-- | Extend a substitution in binding order. Check the list up to the
+-- first surplus cell. As with 'addSubst', the values can stay unevaluated.
 --
 -- @since 0.2.0
 addSubstList
   :: Substitution e i o
   -> NameBinderList i i'
   -> [e o]
-  -> Substitution e i' o
-addSubstList subst NameBinderListEmpty _ = subst
+  -> Either ArityError (Substitution e i' o)
+addSubstList subst NameBinderListEmpty [] = Right subst
+addSubstList _ NameBinderListEmpty (_:_) = Left Surplus
+addSubstList _ (NameBinderListCons _ _) [] = Left Missing
 addSubstList subst (NameBinderListCons binder binders) (x:xs) =
   addSubstList (addSubst subst binder x) binders xs
-addSubstList _ _ [] = error "cannot add a binder to Substitution since the value list does not have enough elements"
 
 -- | Add variable renaming to a substitution.
 --
