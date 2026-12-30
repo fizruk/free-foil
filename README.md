@@ -26,7 +26,7 @@ In brief, following the paper:
 Additionally, we implement:
 
 1. Template Haskell generation for the free foil.
-2. Generalized support for patterns using `withPattern` method (currently in `CoSinkable`).
+2. Pattern traversal with `withMappedPattern` and `foldrPattern` in `CoSinkable`.
 3. Generic α-equivalence for the free foil and α-equivalence support for patterns using `UnifiablePattern` typeclass.
 4. Generic conversion functions for the free foil.
 5. Scope restriction: the support of a term, the scope it really inhabits, and thinning of a chain of binders against a set of names.
