@@ -100,20 +100,22 @@ whnf' = whnf emptyScope
 
 -- | Compute normal form (NF) of a \(\lambda\)-term.
 --
+-- Open a stored binder before normalising its body. In the scope of
+-- @a₀@, the identity @λx₀. x₀@ becomes @λx₁. x₁@.
+--
 -- >>> nf emptyScope (AppE (churchN 2) (churchN 2))
 -- λx1. λx2. (x1 (x1 (x1 (x1 x2))))
 --
 -- @since 0.0.1
 nf :: Distinct n => Scope n -> Expr n -> Expr n
 nf scope expr = case expr of
-  LamE binder body ->
-    -- Instead of using 'assertDistinct',
-    -- another option is to add 'Distinct l' constraint
-    -- to the definition of 'LamE'.
-    case assertDistinct binder of
-      Distinct ->
-        let scope' = extendScope binder scope
-        in LamE binder (nf scope' body)
+  LamE x body -> case classifyBinder scope x of
+    Fresh fresh -> withFreshExt fresh $
+      LamE x (nf (extendScope x scope) body)
+    Shadows _ -> withFresh scope $ \y ->
+      let inner = extendScope y scope
+          rename = addRename (sink identitySubst) x (nameOf y)
+      in LamE y (nf inner (substitute inner rename body))
   AppE fun arg ->
     case whnf scope fun of
       LamE binder body ->

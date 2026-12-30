@@ -97,8 +97,10 @@ whnfTyped scope = \case
 -- substituted into, not normalised.
 nfTyped :: Foil.Distinct n => Foil.Scope n -> TExpr n -> TExpr n
 nfTyped scope = \case
-  LamE binder@(Typed _ x) body -> case Foil.assertDistinct x of
-    Foil.Distinct -> LamE binder (nfTyped (Foil.extendScope x scope) body)
+  LamE (Typed ty x) body ->
+    Foil.withOpenedBinder scope x $ \fresh inner under ->
+      LamE (Typed ty (Foil.binderOf fresh))
+        (nfTyped inner (substitute inner (under Foil.identitySubst) body))
   AppE fun arg -> case whnfTyped scope fun of
     LamE (Typed _ x) body -> nfTyped scope (substitute scope (Foil.addSubst Foil.identitySubst x arg) body)
     fun' -> AppE (nfTyped scope fun') (nfTyped scope arg)
