@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- Removed `assertDistinct`. In the scope of `a₀`, the stored binder in `λx₀. x₀` shadows `a₀`. Weakening a reference to `a₀` under it would capture that reference. Use `withScoped` to open the body, or `withOpenedBinder` to extend a substitution. To keep the original ids, use `classifyBinder` with `withFreshExt` or `checkFreshPattern` with `withFreshPatternExt`.
 - `withThinnedNameBinderList` now takes a `FreshPattern`. Check a stored list with `checkFreshPattern scope binders`, or pass the fresh pattern from `withOpenedNames` or `withOpenedTelescope`. Keeping a binder that shadows an outer name could capture a reference to that name. The continuation now gets `DExt` for both extensions.
 - `unifyPatterns` and `unifyPatternsIn` can inspect stored patterns without `Distinct`. Handwritten instances can no longer assume a distinct outer scope. Compare fields with `alphaEquivUnder identity` in a common scope. Before weakening under a binder, check its freshness with `classifyBinder` or open it with `withOpenedBinder`.
 - Replace `withPattern` with `withMappedPattern`. Previously, rebuilding `(x : a)` in an unrelated scope could leave `a` out of scope. Supply a map for the free names and an action on fields. For patterns of names, `withOpenedNames` refreshes the binders and extends substitutions. Handwritten `CoSinkable` instances without generic defaults also need `nameBinderListOf`.

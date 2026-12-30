@@ -769,13 +769,10 @@ data DistinctEvidence (n :: S) where
 data ExtEvidence (n :: S) (l :: S) where
   Ext :: Ext n l => ExtEvidence n l
 
--- | A distinct scope extended with a 'NameBinder' is also distinct.
---
--- @since 0.0.1
-assertDistinct :: (Distinct n, CoSinkable pattern) => pattern n l -> DistinctEvidence l
-assertDistinct _ = unsafeDistinct
-
--- | A distinct scope extended with a 'NameBinder' is also distinct.
+-- | Each name in the outer scope is present in the inner scope.
+-- A stored binder can shadow an outer name. To weaken an outer reference,
+-- check the binder with 'classifyBinder' and use 'withFreshExt' in the
+-- 'Fresh' case, or open it with 'withOpenedBinder'.
 --
 -- @since 0.0.3
 assertExt :: CoSinkable pattern => pattern n l -> ExtEvidence n l
