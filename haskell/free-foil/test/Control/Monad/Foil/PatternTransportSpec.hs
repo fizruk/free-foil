@@ -4,6 +4,7 @@
 {-# LANGUAGE KindSignatures      #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies        #-}
 
 -- | A pattern may carry fields indexed by its own scope, the standard example
 -- being a telescope, where each step has a type in the scope the steps before
@@ -44,6 +45,19 @@ data Chain (n :: Foil.S) (l :: Foil.S) where
   ChainCons  :: Foil.Name n -> Foil.NameBinder n i -> Chain i l -> Chain n l
 
 instance Foil.CoSinkable Chain where
+  type Payload Chain = Foil.Name
+
+  foldrPattern _ _ ChainEmpty z = z
+  foldrPattern field bind (ChainCons a x rest) z =
+    field a (bind x (Foil.foldrPattern field bind rest z))
+
+  withMappedPattern _ _ _ _ scope m ChainEmpty cont = cont m ChainEmpty scope
+  withMappedPattern refresh extend weaken field scope m (ChainCons a x rest) cont =
+    refresh scope x $ \x' ->
+      Foil.withMappedPattern refresh extend weaken field
+        (Foil.extendScope x' scope) (extend m x x') rest $ \m' rest' inner ->
+          cont m' (ChainCons (field scope m a) x' rest') inner
+
   coSinkabilityProof rename ChainEmpty cont = cont rename ChainEmpty
   coSinkabilityProof rename (ChainCons payload binder rest) cont =
     Foil.coSinkabilityProof rename binder $ \rename' binder' ->
