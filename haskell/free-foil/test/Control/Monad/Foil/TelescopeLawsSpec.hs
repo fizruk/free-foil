@@ -137,8 +137,22 @@ data TransportCase where
 -- Keep both spellings and check the types in the preceding scope.
 data Labels (n :: S) (m :: S) = Labels (Correspondence n m) [(String, String)]
 
+-- The input may itself be under a shadowing binder.
+inspect :: Telescope () Name n l -> Scope n -> Name l -> ([Id], Bool, Maybe (Name n))
+inspect p scope v =
+  (map nameId (namesOfPattern p), member v (extendScopePattern p scope), unsinkNamePattern p v)
+
 spec :: Spec
 spec = do
+  it "inspects binders without evaluating their types or assuming distinctness" $
+    withFresh emptyScope $ \a ->
+      let scope = extendScope a emptyScope
+      in withFresh scope $ \x ->
+        let p = TelescopeCons () (error "forced type") x TelescopeEmpty
+        in do
+          inspect p scope (nameOf x) `shouldBe` ([1], True, Nothing)
+          inspect p scope (sink (nameOf a)) `shouldBe` ([1], True, Just (nameOf a))
+
   describe "align" $ do
     it "compares the second types under the first pair and retains both labels" $
       withFresh emptyScope $ \a ->
