@@ -30,6 +30,7 @@ Breaking changes:
 
 Fixes:
 
+- `stripesBelowZero` and `stripesAbove` now reject invalid sizes, negative indices, and overflow. Previously, a large index could reuse stripe zero. Use `checkedStripeBelowZero` or `checkedStripeAbove` to get an `Either StripeError NameRange` instead of an exception.
 - `assertExt` now evaluates every binder in the pattern. Previously, `assertExt (undefined :: NameBinder n VoidS)` allowed a name to escape into the empty scope. Pass a defined chain of binders. The payloads may remain lazy.
 - `alphaEquiv` follows outer binders when comparing types in nested telescopes. It used to reject a consistent renaming of `λ(A₀ : U). λ(x₂ : A₀). x₂` to `λ(A₁ : U). λ(x₂ : A₁). x₂`. It could also accept different types if the names in them had the same integer.
 - `supportOf`, and everything built on it, count the names that occur in the payloads of binders. They took the support of a scoped term from its body alone, so `unsinkAST` could restrict a term past a name that only a binder's type uses.

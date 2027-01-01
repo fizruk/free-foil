@@ -52,7 +52,8 @@ import           Control.Exception        (evaluate)
 import           Control.Monad            (foldM, forM, forM_, unless)
 import qualified Control.Monad.Foil       as Foil
 import qualified Control.Monad.Foil.Blocks as Blocks
-import           Control.Monad.Foil.Registry (StripeIndex (..), StripeSize (..))
+import           Control.Monad.Foil.Registry (StripeIndex (..), StripeSize (..),
+                                               checkedStripeBelowZero)
 import qualified Data.ByteString          as BS
 import qualified Data.ByteString.Lazy     as BSL
 import           Data.Char                (isSpace)
@@ -102,7 +103,9 @@ buildMain args =
         \registry env results -> do
           mapM_ (putStrLn . renderResult) results
           case optSession opts of
-            Interactive -> True <$ runRepl (optCache opts) (sessionOver registry env)
+            Interactive -> case checkedStripeBelowZero stripeSize (StripeIndex (Map.size registry)) of
+              Left err -> False <$ putStrLn ("no room for the session: " <> show err)
+              Right _ -> True <$ runRepl (optCache opts) (sessionOver registry env)
             BatchOnly   -> pure (succeeded results)
       case result of
         Left err -> putStrLn err >> exitFailure
@@ -269,12 +272,12 @@ importRange reserved env a
     available r = not (nameRangesOverlap reserved r) && artifactFits env a r
     StripeSize width = stripeSize
     -- Stripe i ends at -1 - i * width. Skip past a reservation in one step.
-    search i
-      | i > maxBound `div` width = noRoom
-      | nameRangesOverlap reserved r = search ((-1 - Foil.nameRangeLo reserved) `div` width + 1)
-      | artifactFits env a r = Right r
-      | otherwise = search (i + 1)
-      where r = stripeRange (StripeIndex i)
+    search i = case checkedStripeBelowZero stripeSize (StripeIndex i) of
+      Left _ -> noRoom
+      Right r
+        | nameRangesOverlap reserved r -> search ((-1 - Foil.nameRangeLo reserved) `div` width + 1)
+        | artifactFits env a r -> Right r
+        | otherwise -> search (i + 1)
     noRoom = Left ("no free stripe for " <> prettyVarIdent (artifactModule a))
 
 -- | Load the gathered artifacts over the session, dependency-first, and

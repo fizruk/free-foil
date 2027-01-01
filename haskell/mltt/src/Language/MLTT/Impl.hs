@@ -232,7 +232,7 @@ renderResult = \case
 -- * Build order
 
 -- | What ordering or linking a set of modules can report: a missing or
--- cyclic import, or overlapping reservations.
+-- cyclic import, exhausted stripe indices, or overlapping reservations.
 type BuildError = String
 
 -- | Order the modules so that every module comes after the ones it imports.
@@ -242,6 +242,10 @@ type BuildError = String
 buildOrder :: [Raw.Module] -> Either BuildError [Raw.Module]
 buildOrder modules
   | not (null missing) = Left ("imported module not found: " <> intercalate ", " missing)
+  -- Indices are consecutive. Check the last one before starting any workers.
+  | let count = Map.size byName, count > 0
+  , Left err <- Registry.checkedStripeBelowZero stripeSize (StripeIndex (count - 1)) =
+      Left ("no room for " <> show count <> " module stripes: " <> show err)
   | otherwise = reverse <$> foldM (visit Set.empty) [] (map moduleName modules)
   where
     byName = Map.fromList [(moduleName m, m) | m <- modules]
