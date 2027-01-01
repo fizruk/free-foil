@@ -173,8 +173,9 @@ instance Binary WireMagic where
 magicBytes :: BSL.ByteString
 magicBytes = BSL8.pack "MLTTA"
 
--- | Bumped when the format changes shape; decoding any other version fails,
--- and the cache treats the artifact as absent, so it is rebuilt.
+-- | The builder treats artifacts from other versions as cache misses.
+-- Version 1 could mark a private definition as public when it shadowed
+-- an export. Its visibility cannot be recovered from the stored spelling.
 data WireVersion = WireVersion
 
 instance Binary WireVersion where
@@ -187,7 +188,7 @@ instance Binary WireVersion where
     pure WireVersion
 
 wireVersion :: Word
-wireVersion = 1
+wireVersion = 2
 
 -- | Encode an artifact for writing: the envelope, then the derived
 -- instances. 'decodeArtifact' is its inverse.
@@ -253,7 +254,8 @@ makeArtifact name reservation source imports cm = withCheckedModule cm $ \_ env 
          in ( ArtifactDecl
                 { adSpelling   = spelling
                 , adVisibility =
-                    if Map.member spelling (envExports env) then Public else Private
+                    -- A later private definition can share the export's spelling.
+                    if Map.lookup spelling (envExports env) == Just x then Public else Private
                 , adType       = storeTerm ty
                 , adValue      = storeTerm value
                 }

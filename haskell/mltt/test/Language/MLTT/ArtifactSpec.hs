@@ -100,14 +100,13 @@ spec = do
         Left err -> err `shouldContain` "not an MLTT artifact"
         Right _  -> expectationFailure "decoded garbage"
 
-    it "rejects an artifact from another format version" $
-      -- The version is the 8-byte word after the 5-byte magic; bump its
-      -- last byte.
+    it "rejects version 1 artifacts with unreliable export information" $
+      -- The version is the 8-byte word after the 5-byte magic.
       let bytes = encodeArtifact (art "P")
-          bumped = BSL8.concat [BSL8.take 12 bytes, "\STX", BSL8.drop 13 bytes]
-       in case decodeArtifact bumped of
-            Left err -> err `shouldContain` "version 2"
-            Right _  -> expectationFailure "decoded a mislabelled version" 
+          old = BSL8.concat [BSL8.take 12 bytes, "\SOH", BSL8.drop 13 bytes]
+       in case decodeArtifact old of
+            Left err -> err `shouldContain` "format version 1"
+            Right _  -> expectationFailure "decoded a version 1 artifact"
 
   describe "loading" $ do
     it "reconstructs the very names the check allocated" $
