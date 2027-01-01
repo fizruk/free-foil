@@ -4,7 +4,10 @@
 -- cache with content-defined staleness.
 module Language.MLTT.BuildSpec (spec) where
 
-import           System.Directory             (getTemporaryDirectory,
+import           Control.Exception            (bracket_)
+import           Control.Monad                (forM_)
+import           System.Directory             (createDirectory,
+                                               getTemporaryDirectory,
                                                removePathForcibly)
 import           System.FilePath              ((</>))
 import           Test.Hspec
@@ -74,6 +77,25 @@ spec = do
       r3 <- buildModules Linked (Just dir) ms'
       fmap checkedNames r3 `shouldBe` Right ["Q", "R"]
       fmap loadedNames r3 `shouldBe` Right ["P", "S", "T", "U"]
+
+  describe "public and private definitions with the same short name" $
+    forM_ [Sequential, Linked, Parallel] $ \mode ->
+      it ("rejects duplicates and caches distinct definitions in " <> show mode) $ do
+        let public = "def x : 𝟙 := tt"
+            private = "private def x : 𝟙 → 𝟙 := λ y ⇒ y"
+            duplicate = oneModule (sourceLines ["module P", public, private])
+            p = oneModule (sourceLines ["module P", public, "namespace N where", "  " <> private])
+            q = oneModule (sourceLines ["module Q", "import P", "open N", "def q : 𝟙 := x"])
+        cold <- buildModules mode Nothing [p, q]
+        fmap succeeded cold `shouldBe` Right True
+        dir <- (</> ("mltt-export-spec-" <> show mode)) <$> getTemporaryDirectory
+        bracket_ (createDirectory dir) (removePathForcibly dir) $ do
+          rejected <- buildModules mode (Just dir) [duplicate]
+          rejected `shouldBe` Right [EnteredModule "P", Defined "x" [], Failed "duplicate declaration of x"]
+          initial <- buildModules mode (Just dir) [p]
+          fmap succeeded initial `shouldBe` Right True
+          warm <- buildModules mode (Just dir) [p, q]
+          warm `shouldBe` Right [LoadedModule "P", EnteredModule "Q", Defined "q" []]
 
   describe "a session over a build" $
     it "starts seeing nothing; imports bring built modules' exports in" $ do

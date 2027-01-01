@@ -28,6 +28,11 @@ spec = describe "an interactive session" $ do
     r5 `shouldBe` [Computed "tt"]
     r6 `shouldBe` [Computed "tt"]
 
+  it "allows a private redefinition in the same interactive input" $ do
+    let s0 = beginRepl (stripeRange (StripeIndex 0)) emptyEnv
+        (_, rs) = replStep "def x : 𝟙 := tt\nprivate def x : 𝟙 → 𝟙 := λ y ⇒ y\ncompute x tt" s0
+    rs `shouldBe` [Defined "x" [], Defined "x" [], Computed "tt"]
+
   it "accepts several declarations in one input" $ do
     let s0 = beginRepl (stripeRange (StripeIndex 0)) emptyEnv
         (_, rs) = replStep "def a : 𝟙 := tt\ndef b : 𝟙 := a\ncompute b" s0
