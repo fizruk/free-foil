@@ -101,7 +101,7 @@ data ModuleArtifact = ModuleArtifact
                                      -- what an incremental rebuild compares.
   , artifactImports :: [(Raw.VarIdent, ContentHash)]
       -- ^ Each import, with its content hash at check time.
-  , artifactHash    :: ContentHash   -- ^ Over the spellings and declarations below.
+  , artifactHash    :: ContentHash   -- ^ Over the module name, imports, spellings, and declarations.
   , artifactSpellings :: Map Foil.RawName Raw.VarIdent
       -- ^ The fully qualified spelling of every constant the stored terms
       -- reference. There is one table for the whole artifact, since the
@@ -176,7 +176,8 @@ magicBytes = BSL8.pack "MLTTA"
 
 -- | The builder treats artifacts from other versions as cache misses.
 -- Version 1 could mark a private definition as public when it shadowed
--- an export. Its visibility cannot be recovered from the stored spelling.
+-- an export. Version 2 omitted imports from the content hash, so a change
+-- to a definition could go unnoticed through a type alias.
 data WireVersion = WireVersion
 
 instance Binary WireVersion where
@@ -189,7 +190,7 @@ instance Binary WireVersion where
     pure WireVersion
 
 wireVersion :: Word
-wireVersion = 2
+wireVersion = 3
 
 -- | Encode an artifact for writing: the envelope, then the derived
 -- instances. 'decodeArtifact' is its inverse.
@@ -242,9 +243,6 @@ makeArtifact name reservation source imports cm = withCheckedModule cm $ \_ env 
         , lo <= Foil.nameId x, Foil.nameId x <= hi
         ]
       (decls, spellingsPer, localIds) = unzip3 (map declOf own)
-      -- Only the referenced constants enter the table: it is hashed, so an
-      -- unused import must not change the artifact, or content-defined
-      -- early cutoff dies. See 'termSpellings'.
       spellings = Map.unions spellingsPer
       declOf x =
         let ty = Foil.lookupName x (ctxTypes ctx)
@@ -269,7 +267,7 @@ makeArtifact name reservation source imports cm = withCheckedModule cm $ \_ env 
         , artifactSource  = source
         , artifactImports = imports
         , artifactHash    =
-            contentHashBytes (runPut (put spellings <> put decls))
+            contentHashBytes (runPut (put name <> put imports <> put spellings <> put decls))
         , artifactSpellings = spellings
         , artifactDecls   = decls
         }
