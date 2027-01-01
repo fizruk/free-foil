@@ -8,7 +8,9 @@ module Control.Monad.Foil.RestrictionSpec (spec) where
 import           Control.Monad                    (forM_)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Restriction
-import           Control.Monad.Free.Foil         (AST (..), ScopedAST (..))
+import           Control.Monad.Foil.Telescope    (Telescope (..))
+import           Control.Monad.Free.Foil         (AST (..), ScopedAST (..), unsinkAST)
+import           Data.Maybe                      (isNothing)
 import           Control.Monad.Free.Foil.Example (ExprF)
 import           Data.List                       (subsequences, (\\))
 import           Generics.Kind.TH                (deriveGenericK)
@@ -23,6 +25,13 @@ instance Restrictable Uses where
 -- The body is retained. An invalid cache can be discarded.
 data Memo n = Memo (Uses n) (Maybe (Uses n))
   deriving (Eq, Show)
+
+instance Sinkable Memo where
+  sinkabilityProof w (Memo body cached) = Memo (move body) (fmap move cached)
+    where move (Uses xs) = Uses (map (weakenName w) xs)
+
+instance PayloadSupport Memo where
+  payloadSupport (Memo body cached) = supportOf body <> foldMap supportOf cached
 
 instance Restrictable Memo where
   restrictOne t (Memo body cached) =
@@ -73,6 +82,22 @@ spec = do
         case restrictToAll scope term of
           Right result -> result `shouldBe` Memo (Uses [x, x]) Nothing
           Left _ -> expectationFailure "only the cache needs the second name"
+
+  it "counts a cached name when restriction reuses the whole AST" $
+    withFresh emptyScope $ \a ->
+      let small = extendScope a emptyScope
+      in withFresh small $ \b ->
+        withFresh (extendScope b small) $ \x -> do
+          let ty = Memo (Uses [sink (nameOf a)]) (Just (Uses [nameOf b]))
+              tele = TelescopeCons () ty x TelescopeEmpty
+              scoped = ScopedAST tele (Var (nameOf x))
+              term = Node (Left scoped)
+          nameSetToList (supportOf ty) `shouldBe` [sink (nameOf a)]
+          nameSetToList (supportOf scoped) `shouldBe` [sink (nameOf a), nameOf b]
+          case restrictToAll small scoped of
+            Left missing -> nameSetToList missing `shouldBe` [nameOf b]
+            Right _ -> expectationFailure "the stored field still mentions b"
+          isNothing (unsinkAST small term) `shouldBe` True
 
   it "finds support inside a shadowing binder without distinctness" $
     withFresh emptyScope $ \a ->
