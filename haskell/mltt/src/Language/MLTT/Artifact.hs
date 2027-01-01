@@ -125,12 +125,6 @@ data ArtifactDecl = ArtifactDecl
 
 instance Binary ArtifactDecl
 
--- | The 64-bit FNV-1a of some rendered content; see 'contentHash'.
-newtype ContentHash = ContentHash Integer
-  deriving (Eq, Show, Generic)
-
-instance Binary ContentHash
-
 -- | What reading or loading an artifact can report: malformed wire bytes, a
 -- stale import hash, or a stored term that no longer resolves.
 type ArtifactError = String
@@ -310,7 +304,7 @@ loadArtifact hashes range env artifact = do
     checkImport (m, h) = case Map.lookup m hashes of
       Just h' | h' == h -> Right ()
       Just _ -> Left (stale <> prettyVarIdent m <> " has changed since then")
-      Nothing -> Left (stale <> prettyVarIdent m <> " is not among the modules loaded so far")
+      Nothing -> Left (stale <> prettyVarIdent m <> " has no known content hash")
     stale = "stale artifact for " <> prettyVarIdent (artifactModule artifact) <> ": import "
 
     -- Locate an error at this artifact.
@@ -333,9 +327,10 @@ loadArtifact hashes range env artifact = do
        => Maybe (Foil.NameMap old (Foil.Name c))
        -> Blocks.Block c n -> Env n -> [ArtifactDecl] -> Either ArtifactError (CheckedModule c)
     go _ block envN [] =
-      Right (CheckedModule (Blocks.blockExt block)
-                           (finishModule (artifactModule artifact) envN)
-                           [])
+      let name = artifactModule artifact
+          loaded = (finishModule name envN)
+            { envHashes = Map.insert name (artifactHash artifact) (envHashes envN) }
+       in Right (CheckedModule (Blocks.blockExt block) loaded [])
     go relocation block envN (d : ds) = do
       ty    <- loadTerm relocation (adType d)
       value <- loadTerm relocation (adValue d)

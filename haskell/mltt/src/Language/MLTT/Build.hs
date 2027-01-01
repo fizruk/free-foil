@@ -49,7 +49,7 @@ import           Control.Concurrent       (forkIO, newEmptyMVar, putMVar,
                                            takeMVar)
 import           Control.DeepSeq          (force)
 import           Control.Exception        (evaluate)
-import           Control.Monad            (foldM, forM, forM_, unless, when)
+import           Control.Monad            (foldM, forM, forM_, unless)
 import qualified Control.Monad.Foil       as Foil
 import qualified Control.Monad.Foil.Blocks as Blocks
 import           Control.Monad.Foil.Registry (StripeIndex (..))
@@ -64,6 +64,7 @@ import           Data.List.NonEmpty       (NonEmpty (..))
 import qualified Data.List.NonEmpty       as NonEmpty
 import           Data.Map                 (Map)
 import qualified Data.Map                 as Map
+import qualified Data.Set                 as Set
 import           System.Directory         (createDirectoryIfMissing,
                                            doesFileExist)
 import           System.Exit              (exitFailure)
@@ -162,8 +163,8 @@ sessionOver registry env =
 -- grows by the imports' stripes ('Blocks.composeExtWithin') and the session
 -- keeps allocating in its own stripe over the enlarged scope
 -- ('Blocks.resumeBlock'). Staleness is checked exactly as in the builder:
--- an artifact's recorded import hashes must agree with the artifacts its
--- imports load from.
+-- an artifact's import hashes must match the modules in the session.
+-- Their files may have changed since they were loaded.
 replImport :: Maybe FilePath -> Raw.VarIdent -> Repl c -> IO (Repl c, [CommandResult])
 replImport cacheDir name repl@(Repl me)
   | Map.member name (envModules (moduleEnv me)) = pure (resolutionImport name repl)
@@ -174,8 +175,8 @@ replImport cacheDir name repl@(Repl me)
       Just dir -> do
         gathered <- gatherArtifacts dir (moduleEnv me) name
         pure $ case gathered of
-          Left err                  -> (repl, [Failed err])
-          Right (artifacts, hashes) -> loadImports hashes artifacts name repl
+          Left err        -> (repl, [Failed err])
+          Right artifacts -> loadImports artifacts name repl
 
 -- | Bring an already-checked module's exports into the session's view.
 resolutionImport :: Raw.VarIdent -> Repl c -> (Repl c, [CommandResult])
@@ -190,12 +191,10 @@ resolutionImport name (Repl (ModuleEnv block env)) =
 
 -- | Collect, dependency-first, the artifacts an import has to load: the
 -- module itself and every import of it the session's world does not hold.
--- For an import the world does hold, only its artifact's content hash is
--- read, which is what a dependant's staleness check compares against.
 gatherArtifacts
   :: FilePath -> Env n -> Raw.VarIdent
-  -> IO (Either ErrorMessage ([ModuleArtifact], Map Raw.VarIdent ContentHash))
-gatherArtifacts dir env = go [] ([], Map.empty)
+  -> IO (Either ErrorMessage [ModuleArtifact])
+gatherArtifacts dir env root = fmap (reverse . fst) <$> go [] ([], Set.empty) root
   where
     artifactPath name = dir </> prettyVarIdent name <> ".mltta"
 
@@ -208,25 +207,23 @@ gatherArtifacts dir env = go [] ([], Map.empty)
         else either (\e -> Left ("artifact for " <> prettyVarIdent name <> ": " <> e)) Right
                . decodeArtifact . BSL.fromStrict <$> BS.readFile (artifactPath name)
 
-    go trail acc@(loads, hashes) name
+    go trail acc@(_, seen) name
       | name `elem` trail =
           pure (Left ("import cycle in cached artifacts through " <> prettyVarIdent name))
-      | Map.member name hashes = pure (Right acc)
-      | Map.member name (envModules env) = fmap recordHash <$> readArtifactFor name
+      | Set.member name seen || Map.member name (envModules env) = pure (Right acc)
       | otherwise = do
           ea <- readArtifactFor name
           case ea of
             Left err -> pure (Left err)
+            Right a | artifactModule a /= name ->
+              pure (Left ("expected an artifact for " <> prettyVarIdent name
+                          <> ", found " <> prettyVarIdent (artifactModule a)))
             Right a -> do
               deeper <- foldM (visit (name : trail)) (Right acc)
                               [x | (x, _) <- artifactImports a]
-              pure $ case deeper of
-                Left err -> Left err
-                Right (loads', hashes') ->
-                  Right ( loads' <> [a]
-                        , Map.insert (artifactModule a) (artifactHash a) hashes' )
-      where
-        recordHash a = (loads, Map.insert name (artifactHash a) hashes)
+              pure $ do
+                (loads, seen') <- deeper
+                Right (a : loads, Set.insert name seen')
 
     visit trail acc name = case acc of
       Left err   -> pure (Left err)
@@ -260,9 +257,9 @@ data Importing c where
 -- | Load the gathered artifacts over the session, dependency-first, and
 -- bring the imported module's exports into the session's view.
 loadImports
-  :: Map Raw.VarIdent ContentHash -> [ModuleArtifact] -> Raw.VarIdent
+  :: [ModuleArtifact] -> Raw.VarIdent
   -> Repl c -> (Repl c, [CommandResult])
-loadImports hashes artifacts name (Repl me) =
+loadImports artifacts name (Repl me) =
   case foldM step (Importing (moduleBlock me) (moduleEnv me) (sessionView (moduleEnv me))) artifacts of
     Left err -> (Repl me, [Failed err])
     Right (Importing block env view) ->
@@ -277,7 +274,7 @@ loadImports hashes artifacts name (Repl me) =
               <> [Imported (renderVarIdent name)] )
   where
     step (Importing block env view) a = do
-      cm <- loadArtifact hashes (storedConstants (artifactLayout a)) env a
+      cm <- loadArtifact (envHashes env) (storedConstants (artifactLayout a)) env a
       withCheckedModule cm $ \ext env' _ ->
         case Blocks.resumeBlock (Blocks.blockRange block)
                (Blocks.composeExtWithin (Blocks.blockExt block) ext) of
@@ -373,61 +370,57 @@ buildModulesWith mode cacheDir modules k =
           assemble perModule =
             let table = Map.fromListWith (flip (<>)) perModule
              in concat [Map.findWithDefault [] (moduleName m) table | m <- ordered]
-      result <- go registry emptyEnv Map.empty waves
+      result <- go registry emptyEnv waves
       case result of
         Left err -> pure (Left err)
         Right (perModule, BuiltEnv env) ->
           Right <$> k registry env (assemble perModule)
   where
     go :: Foil.Distinct c
-       => Registry -> Env c -> Map Raw.VarIdent ContentHash -> [NonEmpty Raw.Module]
+       => Registry -> Env c -> [NonEmpty Raw.Module]
        -> IO (Either BuildError ([(Raw.VarIdent, [CommandResult])], BuiltEnv))
-    go _ env _ [] = pure (Right ([], BuiltEnv env))
-    go registry env hashes (wave : rest) = do
-      units <- produceWave registry env hashes wave
-      let hashes' = foldr (\(_, a, _) -> Map.insert (artifactModule a) (artifactHash a))
-                          hashes units
-          results = [(artifactModule a, rs) | (_, a, rs) <- NonEmpty.toList units]
+    go _ env [] = pure (Right ([], BuiltEnv env))
+    go registry env (wave : rest) = do
+      units <- produceWave registry env wave
+      let results = [(name, rs) | (_, name, rs) <- NonEmpty.toList units]
           first :| more = fmap (\(cm, _, _) -> cm) units
       case foldM linkChecked first more of
         Left err     -> pure (Left err)
         Right linked ->
           withCheckedModule linked $ \_ env' _ ->
             fmap (\(later, built) -> (results <> later, built))
-              <$> go registry env' hashes' rest
+              <$> go registry env' rest
 
     -- Check (or load) each module of a wave against the same base
     -- environment; under 'Parallel', each on its own thread.
     produceWave
       :: Foil.Distinct c
-      => Registry -> Env c -> Map Raw.VarIdent ContentHash -> NonEmpty Raw.Module
-      -> IO (NonEmpty (CheckedModule c, ModuleArtifact, [CommandResult]))
-    produceWave registry env hashes wave
+      => Registry -> Env c -> NonEmpty Raw.Module
+      -> IO (NonEmpty (CheckedModule c, Raw.VarIdent, [CommandResult]))
+    produceWave registry env wave
       | mode == Parallel = do
           vars <- forM wave $ \m -> do
             var <- newEmptyMVar
             _ <- forkIO $ do
-              unit@(_, _, rs) <- produce registry env hashes m
+              unit@(_, _, rs) <- produce registry env m
               _ <- evaluate (force rs)   -- do the work on this thread
               putMVar var unit
             pure var
           mapM takeMVar vars
-      | otherwise = mapM (produce registry env hashes) wave
+      | otherwise = mapM (produce registry env) wave
 
     produce
       :: Foil.Distinct c
-      => Registry -> Env c -> Map Raw.VarIdent ContentHash -> Raw.Module
-      -> IO (CheckedModule c, ModuleArtifact, [CommandResult])
-    produce registry env hashes m = do
+      => Registry -> Env c -> Raw.Module
+      -> IO (CheckedModule c, Raw.VarIdent, [CommandResult])
+    produce registry env m = do
       let name = moduleName m
           idx = Map.findWithDefault (error "impossible: unregistered module")
                                     name registry
           range = stripeRange idx
           source = contentHash (Raw.printTree m)
-          importHashes =
-            [ (x, h)
-            | Raw.AnImport _ x <- moduleImports m
-            , Just h <- [Map.lookup x hashes] ]
+          importHash (Raw.AnImport _ x) = (,) x <$> Map.lookup x (envHashes env)
+          imports = traverse importHash (moduleImports m)
           path dir = dir </> prettyVarIdent name <> ".mltta"
       cached <- case cacheDir of
         Nothing  -> pure Nothing
@@ -439,17 +432,21 @@ buildModulesWith mode cacheDir modules k =
             else pure Nothing
       case cached of
         Just a
-          | artifactSource a == source
-          , Right cm <- loadArtifact hashes range env a
-          -> pure (cm, a, [LoadedModule (renderVarIdent name)])
+          | artifactModule a == name, artifactSource a == source
+          , Just (artifactImports a) == imports
+          , Right cm <- loadArtifact (envHashes env) range env a
+          -> pure (cm, name, [LoadedModule (renderVarIdent name)])
         _ -> do
           let cm = checkModule range env m
-              a  = makeArtifact name range source importHashes cm
               rs = resultsOf cm
-          forM_ cacheDir $ \dir ->
-            when (succeeded rs) $
-              BSL.writeFile (path dir) (encodeArtifact a)
-          pure (cm, a, rs)
+          case imports of
+            Just hashes | succeeded rs -> do
+              let a = makeArtifact name range source hashes cm
+              forM_ cacheDir $ \dir -> BSL.writeFile (path dir) (encodeArtifact a)
+              withCheckedModule cm $ \ext checked results ->
+                let built = checked { envHashes = Map.insert name (artifactHash a) (envHashes checked) }
+                 in pure (CheckedModule ext built results, name, rs)
+            _ -> pure (cm, name, rs)
 
 -- | Group modules, already in topological order, into dependency waves: a
 -- module's wave is one past the deepest wave among its imports, so the
