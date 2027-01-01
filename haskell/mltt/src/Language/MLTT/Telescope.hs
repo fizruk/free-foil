@@ -36,7 +36,8 @@
 -- is walked a fixed number of times rather than once per parameter:
 --
 -- 1. 'supportOf' the type and the value, once each.
--- 2. 'Foil.closeOverTelescope' closes that set under the parameter types.
+-- 2. 'closeSelection' closes that set and any explicitly retained
+--    parameters under their types.
 --    Keeping @(x : A)@ puts @A@ into the result, so @A@ has to be kept as
 --    well. One pass from the inside out is enough, since a parameter\'s type
 --    mentions only the parameters before it.
@@ -59,6 +60,7 @@ import qualified Control.Monad.Foil           as Foil
 import           Control.Monad.Foil.Telescope
 import           Control.Monad.Free.Foil      (supportOf, unsinkAST)
 import           Data.List                    (intercalate, sort)
+import           Data.Maybe                   (fromMaybe)
 import           Language.MLTT.Impl.Generated
 import           Language.MLTT.Resolve        (prettyVarIdent)
 import qualified Language.MLTT.Syntax.Abs     as Raw
@@ -83,9 +85,10 @@ data Discharged a n = Discharged
 -- mentions a parameter, the type still gains a (non-dependent) @Π@ for it.
 --
 -- Given 'Nothing', the set is the computed one and the result is a 'Right'.
--- Given a /declared/ set, 'Left' names the parameters the declaration needs and
--- that set does not have, which is the useful thing to say about a wrong
--- @over@ clause.
+-- Given a /declared/ set, 'Left' lists the missing parameters in telescope
+-- order. This includes dependencies of parameters kept explicitly. For
+-- example, keeping @x@ from @(A : 𝕌) (x : A)@ requires @A@ even when the
+-- declaration itself is closed.
 discharge
   :: forall a n l. (Foil.Distinct n, Foil.Distinct l)
   => a                        -- ^ The position to put on the abstractions introduced.
@@ -111,13 +114,11 @@ discharge loc scope fresh declared ty value
   where
     params = telescopeParams (Foil.patternOf fresh)
 
-    -- The support of the declaration, closed under the parameter types. Two
-    -- walks of the term, whatever the number of parameters.
-    needed = closeOverTelescope supportOf params (supportOf ty <> supportOf value)
+    -- Every retained parameter contributes its type to the result.
+    roots = supportOf ty <> supportOf value <> fromMaybe Foil.emptyNameSet declared
+    needed = selected (closeSelection fresh roots)
 
-    keep = case declared of
-      Nothing -> needed
-      Just s  -> s
+    keep = fromMaybe needed declared
     kept = [p | p <- params, Foil.nameSetMember (paramName p) keep]
 
     -- A parameter the declaration needs and the set does not have. Testing this
