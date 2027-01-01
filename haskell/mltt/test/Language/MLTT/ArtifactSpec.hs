@@ -108,6 +108,13 @@ spec = do
             Left err -> err `shouldContain` "format version 1"
             Right _  -> expectationFailure "decoded a version 1 artifact"
 
+    it "rejects version 2 artifacts with incomplete import hashes" $
+      let bytes = encodeArtifact (art "P")
+          old = BSL8.concat [BSL8.take 12 bytes, "\STX", BSL8.drop 13 bytes]
+       in case decodeArtifact old of
+            Left err -> err `shouldContain` "format version 2"
+            Right _  -> expectationFailure "decoded a version 2 artifact"
+
   describe "loading" $ do
     it "rejects a cached module with a duplicate declaration" $ do
       let p = oneModule (sourceLines ["module P", "def x : 𝟙 := tt", "private def y : 𝟙 := tt"])

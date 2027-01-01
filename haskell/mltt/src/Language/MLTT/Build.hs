@@ -21,9 +21,10 @@
 -- With a cache directory, each successfully checked module's artifact is
 -- written beside the build, and a module whose printed source and imports
 -- are unchanged is loaded instead of checked ('LoadedModule' in the
--- results). Staleness is content-defined, so a rebuilt dependency whose
--- declarations came out unchanged does not dirty its dependants (early
--- cutoff). A cached module's @check@ and @compute@ commands are not re-run:
+-- results). A declaration can change meaning when an import changes.
+-- Thus the content hash includes the hashes of all direct imports. If both
+-- declarations and imports stay the same, dependants can still be reused.
+-- A cached module's @check@ and @compute@ commands are not re-run:
 -- the cache reconstructs environments, not output.
 --
 -- With @--repl@, the build is followed by an interactive session over its
