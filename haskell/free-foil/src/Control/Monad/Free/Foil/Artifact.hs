@@ -16,7 +16,9 @@
 -- A unit's /interned constants/ and its /locals/ (the names its binders
 -- bind) must occupy disjoint name ranges.
 -- We check the recorded ranges against each other. A local keeps its raw id,
--- and a constant is resolved through a spelling table on load.
+-- and a constant is resolved through a table of declaration keys on load.
+-- The client chooses the key type. A spelling works if it identifies one
+-- declaration in the checked dependencies. See t'Ref' for another choice.
 --
 -- 'localsOf' and 'relocateConstants' require patterns without scoped payloads.
 -- For example, a telescope of module parameters can be discharged into
@@ -40,7 +42,8 @@ module Control.Monad.Free.Foil.Artifact (
   StoredTerm (..),
   storeTerm,
   decodeStored,
-  -- * Spelling tables and locals
+  -- * Declaration keys and locals
+  Ref (..),
   termSpellings,
   localsOf,
   spanOfNames,
@@ -150,11 +153,26 @@ decodeStored (StoredTerm bytes) =
       | not (BSL.null rest) -> Left (MalformedStoredTerm "trailing bytes")
       | otherwise -> Right term
 
--- * Spelling tables and locals
+-- * Declaration keys and locals
 
--- | The spelling-table entries a term needs. Its free variables are exactly
+-- | A declaration slot in a particular checked unit. For example, two
+-- declarations displayed as @x@ can have keys @Ref "P" 0@ and @Ref "P" 1@.
+-- Both @P.x@ and @Alias.x@ may export the first, while checked code can
+-- still refer to the second.
+--
+-- The client must identify the checked version of the unit, either in
+-- @unit@ itself or through the artifact's imports. A slot need only be
+-- stable within that version.
+--
+-- @since 0.7.0
+data Ref unit slot = Ref unit slot
+  deriving (Eq, Ord, Show, Generic, Binary)
+
+-- | The declaration keys a term needs. Its free variables are exactly
 -- its constants, provided the stored declaration is closed over everything
--- local. Each is mapped to its spelling from the display table.
+-- local. The supplied map must give each of them a key. Aliases of the
+-- same declaration can share a key. Distinct declarations must have
+-- distinct keys, even when they have the same display name.
 --
 -- Note that the table should cover the referenced constants and only
 -- those. A table of everything in scope would let an unused import dirty a
@@ -163,11 +181,11 @@ decodeStored (StoredTerm bytes) =
 -- @since 0.4.0
 termSpellings
   :: (CoSinkable binder, Bifoldable sig, PayloadSupport (Payload binder))
-  => NameMap n ident      -- ^ Spellings of the top-level names.
+  => NameMap n ident      -- ^ Keys of the top-level names.
   -> AST binder sig n
   -> Map RawName ident
-termSpellings display t = Map.fromList
-  [ (nameId x, lookupName x display)
+termSpellings keys t = Map.fromList
+  [ (nameId x, lookupName x keys)
   | x <- nameSetToList (supportOf t)
   ]
 
@@ -272,8 +290,10 @@ checkStoredLayout (StoredLayout constants locals) table declCount
 -- order they were allocated, so their relocation is the affine shift
 -- between the recorded range and the one this run assigned. Their new
 -- names are thereby minted ahead of their allocation, which the caller's
--- trust covers. An imported constant resolves by its spelling, and one this
--- world does not know is reported. Finally, no relocation target may land
+-- trust covers. Resolve each imported constant by the key recorded by
+-- 'termSpellings'. The loading world must include any hidden declarations
+-- needed by checked code, even when no path exports them. A missing key
+-- gives 'UnknownConstant'. Finally, no relocation target may land
 -- among the locals, since verbatim locals rest on the two never meeting.
 --
 -- @since 0.4.0
@@ -282,7 +302,7 @@ constantRelocation
   => StoredLayout         -- ^ The unit's recorded layout.
   -> NameRange            -- ^ The range this run assigned to the unit.
   -> Map RawName ident    -- ^ Its spelling table.
-  -> Map ident (Name n')  -- ^ What each spelling means here.
+  -> Map ident (Name n')  -- ^ The name of each declaration here.
   -> Either (ArtifactError ident) (Maybe (NameMap old (Name n')))
 constantRelocation (StoredLayout old locals) (NameRange newLo _) table globals = do
   entries <- Map.foldrWithKey step (Right []) table
