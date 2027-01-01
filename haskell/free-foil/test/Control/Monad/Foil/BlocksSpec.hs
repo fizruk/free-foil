@@ -6,6 +6,9 @@
 -- | Blocks: extension-within-a-range evidence, disjoint union, re-attachment.
 module Control.Monad.Foil.BlocksSpec (spec) where
 
+import           Control.Monad               (forM_)
+import           Data.Either                 (isRight)
+import           Data.List                   (nub)
 import           Data.Maybe                  (isJust)
 import           Test.Hspec
 
@@ -24,6 +27,42 @@ rb = NameRange 200 299
 
 spec :: Spec
 spec = do
+  describe "reserveRanges" $ do
+    let plan = reserveRanges Foil.emptyScope
+        first = NameRange (-4) (-1)
+        next = NameRange 0 3
+    it "refuses an unused reservation even in the same batch" $ do
+      let again = plan emptyReservations [first, first]
+      fmap reservedRanges again `shouldBe` Left (ReservationOverlap first first)
+      let later = plan emptyReservations [first] >>= \old -> plan old [first]
+      fmap reservedRanges later `shouldBe` Left (ReservationOverlap first first)
+    it "keeps adjacent reservations separate and ignores empty ranges" $
+      fmap reservedRanges (plan emptyReservations [next, NameRange 1 0, first])
+        `shouldBe` Right [first, next]
+    it "reports the occupied name and leaves the previous plan usable" $
+      Foil.withFreshIn next Foil.emptyScope $ \b -> do
+        let live = Foil.extendScope b Foil.emptyScope
+        case plan emptyReservations [first] of
+          Left err -> expectationFailure (show err)
+          Right old -> do
+            fmap reservedRanges (reserveRanges live old [ra, next])
+              `shouldBe` Left (OccupiedRange next 0)
+            fmap reservedRanges (reserveRanges live old [ra])
+              `shouldBe` Right [first, ra]
+    it "agrees with checking every name in three small ranges" $ do
+      let ranges = [NameRange lo hi | lo <- [-2..2], hi <- [-2..2]]
+      forM_ (sequence [ranges, ranges, ranges]) $ \batch -> do
+        let names = concat [[lo..hi] | NameRange lo hi <- batch]
+        isRight (plan emptyReservations batch) `shouldBe` (nub names == names)
+    it "checks both endpoints without enumerating the range" $ do
+      let allIds = NameRange minBound maxBound
+          top = NameRange maxBound maxBound
+          bottom = NameRange minBound minBound
+      fmap reservedRanges (plan emptyReservations [allIds, top])
+        `shouldBe` Left (ReservationOverlap top allIds)
+      fmap reservedRanges (plan emptyReservations [bottom, allIds])
+        `shouldBe` Left (ReservationOverlap allIds bottom)
+
   describe "extWithinStep" $ do
     it "accepts a binder allocated inside the range" $
       Foil.withFreshIn ra Foil.emptyScope $ \b ->

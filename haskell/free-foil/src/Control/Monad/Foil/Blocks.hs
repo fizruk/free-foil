@@ -32,6 +32,12 @@
 -- under a deterministic reservation policy. Everything else in this module
 -- either tests what it claims or constructs it.
 module Control.Monad.Foil.Blocks (
+  -- * Planning reservations
+  Reservations,
+  emptyReservations,
+  reserveRanges,
+  reservedRanges,
+  ReservationError (..),
   -- * Extension-within-a-range evidence
   ExtWithin,
   extWithinRanges,
@@ -55,6 +61,7 @@ module Control.Monad.Foil.Blocks (
   unionNameMaps,
 ) where
 
+import           Control.Monad               (foldM)
 import           Data.List                   (sortOn)
 import qualified Data.IntMap                 as IntMap
 import qualified Data.IntSet                 as IntSet
@@ -66,6 +73,61 @@ import           Control.Monad.Foil.Internal
 -- >>> :set -XDataKinds
 -- >>> :set -XFlexibleContexts
 -- >>> import Control.Monad.Foil.Internal
+
+-- | Ranges set aside for independent units. Reserving a range does not
+-- put its names in scope. Keep one set for all outstanding requests.
+--
+-- @since 0.7.0
+newtype Reservations = Reservations (IntMap.IntMap NameRange)
+
+-- | No ranges have been set aside.
+--
+-- @since 0.7.0
+emptyReservations :: Reservations
+emptyReservations = Reservations IntMap.empty
+
+-- | Outstanding ranges in ascending order. Adjacent ranges stay separate.
+--
+-- @since 0.7.0
+reservedRanges :: Reservations -> [NameRange]
+reservedRanges (Reservations ranges) = IntMap.elems ranges
+
+-- | A requested range contains a live name or overlaps an earlier
+-- reservation. The requested range comes first in both cases.
+--
+-- @since 0.7.0
+data ReservationError
+  = OccupiedRange NameRange RawName
+  | ReservationOverlap NameRange NameRange
+  deriving (Eq, Show)
+
+-- | Check a batch before starting any workers. Each nonempty range must
+-- be disjoint from the scope, the outstanding reservations, and the other
+-- ranges in the batch. Empty ranges reserve nothing.
+--
+-- For example, two units requesting @[-4 .. -1]@ conflict even in the
+-- empty scope. Pass the updated set to the next batch. Concurrent callers
+-- must serialise updates to the same set. Linking still checks disjointness.
+--
+-- @since 0.7.0
+reserveRanges
+  :: Scope n -> Reservations -> [NameRange]
+  -> Either ReservationError Reservations
+reserveRanges (UnsafeScope scope) = foldM reserve
+  where
+    reserve old@(Reservations ranges) r@(NameRange lo hi)
+      | lo > hi = Right old
+      | Just x <- firstOccupied scope r = Left (OccupiedRange r x)
+      -- The reservations are disjoint. If the last one starting at or
+      -- before hi ends below lo, all earlier ones do too.
+      | Just (_, prior) <- IntMap.lookupLE hi ranges
+      , nameRangeHi prior >= lo = Left (ReservationOverlap r prior)
+      | otherwise = Right (Reservations (IntMap.insert lo r ranges))
+
+firstOccupied :: IntSet.IntSet -> NameRange -> Maybe RawName
+firstOccupied scope (NameRange lo hi) = case IntSet.lookupGE lo scope of
+  Just x | x <= hi -> Just x
+  _ -> Nothing
 
 -- | Evidence that scope @l@ extends scope @n@ only within a set of reserved
 -- ranges: every name of @l@ that is not a name of @n@ lies inside one of
@@ -256,15 +318,12 @@ withExtendScopeRange
   -> (forall n. DExt c n => Scope n -> NameBinderList c n -> ExtWithin c n -> r)
   -> Maybe r
 withExtendScopeRange (UnsafeScope scope) range@(NameRange lo hi) k cont
-  | k < 0                        = Nothing
-  | rangeOccupied                = Nothing
-  | toInteger k > rangeCapacity  = Nothing
+  | k < 0                               = Nothing
+  | Just _ <- firstOccupied scope range = Nothing
+  | toInteger k > rangeCapacity         = Nothing
   | otherwise =
       Just (unsafeExtendedWithin (UnsafeScope scope') binders (UnsafeExtWithin (normaliseRanges [range])) cont)
   where
-    rangeOccupied = case IntSet.lookupGE lo scope of
-      Just y  -> y <= hi
-      Nothing -> False
     rangeCapacity = max 0 (toInteger hi - toInteger lo + 1)
     scope'
       | k == 0    = scope
