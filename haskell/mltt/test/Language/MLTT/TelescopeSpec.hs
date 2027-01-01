@@ -116,6 +116,27 @@ unifiable _                 = True
 
 spec :: Spec
 spec = do
+  describe "discharging over an explicit selection" $ do
+    it "reports the missing type of an extra parameter" $
+      withDependent $ \tel ->
+        case (Foil.checkFreshPattern Foil.emptyScope tel, telescopeParams tel) of
+          (Just fresh, [_, x]) -> do
+            let keep = Foil.nameSetSingleton (paramName x)
+            fmap dischargedOver (discharge pos Foil.emptyScope fresh (Just keep)
+                                   (Universe pos) (UnitType pos))
+              `shouldBe` Left [Raw.VarIdent "A"]
+          _ -> expectationFailure "expected two fresh parameters"
+
+    it "keeps extra parameters when their types fit" $
+      withUnrelated $ \tel ->
+        case (Foil.checkFreshPattern Foil.emptyScope tel, telescopeParams tel) of
+          (Just fresh, [_, x]) -> do
+            let keep = Foil.nameSetSingleton (paramName x)
+            fmap dischargedOver (discharge pos Foil.emptyScope fresh (Just keep)
+                                   (Universe pos) (UnitType pos))
+              `shouldBe` Right [Raw.VarIdent "x"]
+          _ -> expectationFailure "expected two fresh parameters"
+
   describe "the binders of a telescope" $ do
     it "are the same through the pattern API as directly" $
       withDependent $ \tele ->
