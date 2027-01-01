@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds         #-}
+{-# LANGUAGE GADTs             #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Imports into an interactive session: resolution for modules the world
@@ -8,8 +9,10 @@ module Language.MLTT.ReplImportSpec (spec) where
 
 import           Control.Monad.Foil.Registry (StripeIndex (..))
 import qualified Control.Monad.Foil           as Foil
+import qualified Control.Monad.Foil.Blocks    as Blocks
 import           Control.Exception            (bracket_)
 import           Data.List                    (isInfixOf)
+import qualified Data.Map                     as Map
 import           System.Directory             (copyFile, createDirectory,
                                                getTemporaryDirectory, removeFile,
                                                removePathForcibly)
@@ -170,3 +173,21 @@ spec = describe "importing into a session" $ do
       _ <- buildModules Sequential cache (modsOf [srcP])
       (_, rs) <- replImport cache "P" live
       rs `shouldBe` [Failed "no free stripe for P"]
+
+  it "skips an unused range from an earlier import" $
+    withCache "pending" $ \dir -> do
+      let cache = Just dir
+          session = stripeRange (StripeIndex 9)
+          earlier = stripeRange (StripeIndex 0)
+          evidence = Blocks.composeExtWithin (Blocks.extWithinRefl session)
+                                              (Blocks.extWithinRefl earlier)
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      case Blocks.resumeBlock session evidence of
+        Nothing -> expectationFailure "the evidence covers the session"
+        Just block -> do
+          let live = Repl (ModuleEnv block emptyEnv)
+          (Repl me, rs) <- replImport cache "P" live
+          rs `shouldBe` [LoadedModule "P", Imported "P"]
+          Blocks.blockRange (moduleBlock me) `shouldBe` session
+          fmap Foil.nameId (Map.lookup "base" (envDeclared (moduleEnv me)))
+            `shouldBe` Just (Foil.nameRangeLo (stripeRange (StripeIndex 1)))

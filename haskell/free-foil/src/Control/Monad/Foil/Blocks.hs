@@ -48,6 +48,7 @@ module Control.Monad.Foil.Blocks (
   Block,
   beginBlock,
   resumeBlock,
+  afterImport,
   blockRange,
   blockExt,
   withFreshInBlock,
@@ -208,23 +209,21 @@ normaliseRanges = go . sortOn nameRangeLo . filter nonEmpty
       | otherwise = NameRange lo1 hi1 : go (r2 : rs)
     go rs = rs
 
--- | Whether two sorted sets of disjoint ranges share a name. One sweep.
-rangeSetsOverlap :: [NameRange] -> [NameRange] -> Bool
-rangeSetsOverlap (r1@(NameRange lo1 hi1) : rs1) (r2@(NameRange lo2 hi2) : rs2)
-  | hi1 < lo2 = rangeSetsOverlap rs1 (r2 : rs2)
-  | hi2 < lo1 = rangeSetsOverlap (r1 : rs1) rs2
-  | otherwise = True
-rangeSetsOverlap _ _ = False
+-- Find the first overlap in one sweep over two sorted sets of ranges.
+firstOverlap :: [NameRange] -> [NameRange] -> Maybe (NameRange, NameRange)
+firstOverlap (r1@(NameRange lo1 hi1) : rs1) (r2@(NameRange lo2 hi2) : rs2)
+  | hi1 < lo2 = firstOverlap rs1 (r2 : rs2)
+  | hi2 < lo1 = firstOverlap (r1 : rs1) rs2
+  | otherwise = Just (r1, r2)
+firstOverlap _ _ = Nothing
 
 -- | A reservation in use: the range fresh names are allocated from, paired
 -- with the evidence that everything allocated since the base scope @c@ lies
 -- within the unit's ranges.
 --
--- The allocation range is always among the evidence's ranges, so stepping
--- the evidence at a freshly allocated name cannot fail and 'withFreshInBlock'
--- is total. The two components are not redundant: the evidence is a
--- normalised set bounding the whole extension, and once units are composed
--- the range to allocate from can no longer be read off it.
+-- The range can run out of names. Once allocation succeeds, extending
+-- the evidence cannot fail. We keep the original range separately because
+-- composing evidence can coalesce adjacent reservations.
 --
 -- @since 0.0.1
 data Block (c :: S) (l :: S) = UnsafeBlock !NameRange (ExtWithin c l)
@@ -237,8 +236,8 @@ beginBlock range = UnsafeBlock range (extWithinRefl range)
 
 -- | Resume allocating from a range once the evidence has grown past what a
 -- 'Block' tracked by itself, after composing in a loaded unit's evidence
--- with 'composeExtWithin'. This is what lets an interactive unit keep
--- allocating in its own reservation over the enlarged scope.
+-- with 'composeExtWithin'. This checks coverage only. Use 'afterImport'
+-- to continue allocating in the original reservation.
 --
 -- The allocation range must lie inside one of the evidence's ranges. The
 -- ranges are normalised, so covering is containment in a single one, and
@@ -258,6 +257,22 @@ resumeBlock range@(NameRange lo hi) ext
   | otherwise = Nothing
   where
     covers (NameRange lo' hi') = lo' <= lo && hi <= hi'
+
+-- | Continue a block after importing an independent unit. The import
+-- must be disjoint from all reservations so far, including unused names.
+-- Supply evidence covering the actual reservations of both units.
+--
+-- For example, importing @[4..7]@ into a session using @[0..3]@ gives
+-- evidence covering @[0..7]@. The session still allocates in @[0..3]@.
+-- On failure the overlapping bounds may include adjacent reservations
+-- coalesced by 'composeExtWithin'.
+--
+-- @since 0.7.0
+afterImport :: Block c n -> ExtWithin n l -> Either ReservationError (Block c l)
+afterImport (UnsafeBlock range old) added =
+  case firstOverlap (extWithinRanges added) (extWithinRanges old) of
+    Just (new, prior) -> Left (ReservationOverlap new prior)
+    Nothing -> Right (UnsafeBlock range (composeExtWithin old added))
 
 -- | The range 'withFreshInBlock' allocates from.
 --
@@ -378,7 +393,7 @@ withDisjointUnion
         => Scope k -> ScopeUnion n m k -> ExtWithin c k -> r)
   -> Maybe r
 withDisjointUnion (UnsafeExtWithin rs1) (UnsafeExtWithin rs2) (UnsafeScope s1) (UnsafeScope s2) cont
-  | rangeSetsOverlap rs1 rs2 = Nothing
+  | Just _ <- firstOverlap rs1 rs2 = Nothing
   | otherwise           = Just (unsafeUnion (UnsafeScope (IntSet.union s1 s2)))
   where
     unsafeUnion :: forall k. Scope k -> r

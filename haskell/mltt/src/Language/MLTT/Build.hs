@@ -59,7 +59,7 @@ import qualified Data.ByteString.Lazy     as BSL
 import           Data.Char                (isSpace)
 import           Data.Function            (on)
 import           Data.Functor.Compose     (Compose (..))
-import           Data.List                (foldl', isPrefixOf, sortOn,
+import           Data.List                (find, foldl', isPrefixOf, sortOn,
                                            stripPrefix)
 import           Data.List.NonEmpty       (NonEmpty (..))
 import qualified Data.List.NonEmpty       as NonEmpty
@@ -164,9 +164,8 @@ sessionOver registry env =
 -- its missing imports, dependency-first, each artifact loaded over the
 -- session's current scope. An occupied range or one reserved for interactive
 -- definitions requires relocation. The session's evidence grows by the
--- imports' stripes ('Blocks.composeExtWithin') and the session
--- keeps allocating in its own stripe over the enlarged scope
--- ('Blocks.resumeBlock'). Staleness is checked exactly as in the builder:
+-- imports' stripes while 'Blocks.afterImport' preserves the session's own
+-- allocation range. Staleness is checked exactly as in the builder:
 -- an artifact's import hashes must match the modules in the session.
 -- Their files may have changed since they were loaded.
 replImport :: Maybe FilePath -> Raw.VarIdent -> Repl c -> IO (Repl c, [CommandResult])
@@ -259,23 +258,23 @@ data Importing c where
     => Blocks.Block c n -> Env n -> SessionView n -> Importing c
 
 -- | Prefer the original names. Otherwise try the build's negative stripes,
--- skipping the entire interactive reservation, including its unused names.
+-- skipping the session's reservation and those of earlier imports.
 importRange
-  :: Foil.Distinct n => Foil.NameRange -> Env n -> ModuleArtifact
+  :: Foil.Distinct n => Blocks.Block c n -> Env n -> ModuleArtifact
   -> Either ErrorMessage Foil.NameRange
-importRange reserved env a
-  | available preferred = Right preferred
+importRange block env a
+  | Nothing <- conflict preferred, artifactFits env a preferred = Right preferred
   | length (artifactDecls a) > width = noRoom
   | otherwise = search 0
   where
     preferred = storedConstants (artifactLayout a)
-    available r = not (nameRangesOverlap reserved r) && artifactFits env a r
+    conflict r = find (nameRangesOverlap r) (Blocks.extWithinRanges (Blocks.blockExt block))
     StripeSize width = stripeSize
     -- Stripe i ends at -1 - i * width. Skip past a reservation in one step.
     search i = case checkedStripeBelowZero stripeSize (StripeIndex i) of
       Left _ -> noRoom
       Right r
-        | nameRangesOverlap reserved r -> search ((-1 - Foil.nameRangeLo reserved) `div` width + 1)
+        | Just reserved <- conflict r -> search ((-1 - Foil.nameRangeLo reserved) `div` width + 1)
         | artifactFits env a r -> Right r
         | otherwise -> search (i + 1)
     noRoom = Left ("no free stripe for " <> prettyVarIdent (artifactModule a))
@@ -300,13 +299,12 @@ loadImports artifacts name (Repl me) =
               <> [Imported (renderVarIdent name)] )
   where
     step (Importing block env view) a = do
-      range <- importRange (Blocks.blockRange block) env a
+      range <- importRange block env a
       cm <- loadArtifact (envHashes env) range env a
       withCheckedModule cm $ \ext env' _ ->
-        case Blocks.resumeBlock (Blocks.blockRange block)
-               (Blocks.composeExtWithin (Blocks.blockExt block) ext) of
-          Nothing     -> error "impossible: composition dropped the session's own range"
-          Just block' -> Right (Importing block' env' (sinkView view))
+        case Blocks.afterImport block ext of
+          Left err -> Left ("cannot import " <> prettyVarIdent (artifactModule a) <> ": " <> show err)
+          Right block' -> Right (Importing block' env' (sinkView view))
 
 -- | The loop itself: one step per line, until end of input. A line of
 -- imports goes through 'replImport'; anything else is a 'replStep'. Blank
