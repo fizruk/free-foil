@@ -12,6 +12,7 @@
 module Control.Monad.Foil.NameRangeSpec (spec) where
 
 import           Control.Exception           (evaluate)
+import           Control.Monad               (forM_)
 import           Data.IntSet                 (IntSet)
 import qualified Data.IntSet                 as IntSet
 import           Data.List                   (sort)
@@ -81,6 +82,39 @@ spec = do
         `shouldBe` Left (InvalidStripeSize (StripeSize (-1)))
       checkedStripeBelowZero (StripeSize 4) (StripeIndex (-1))
         `shouldBe` Left (InvalidStripeIndex (StripeIndex (-1)))
+
+  describe "local region bounds" $ do
+    let locals = regionsAbove maxBound (RegionsPerUnit 1) (RegionWidth 1)
+    it "does not wrap the first region of a later unit into negative names" $
+      evaluate (firstRegionOf locals (StripeIndex 1)) `shouldThrow` anyErrorCall
+    it "does not wrap the next declaration past maxBound" $
+      evaluate (nextRegion locals (firstRegionOf locals (StripeIndex 0)))
+        `shouldThrow` anyErrorCall
+
+    it "allows the last floor but reports its successor exactly" $ do
+      let lastRun = NameRange maxBound maxBound
+      checkedNextRegion (RegionWidth 1) (NameRange (maxBound - 1) maxBound)
+        `shouldBe` Right lastRun
+      checkedNextRegion (RegionWidth 1) lastRun
+        `shouldBe` Left (RegionOutOfBounds (toInteger (maxBound :: Int) + 1))
+    it "reports the attempted floor even after a full wrap" $ do
+      let i = maxBound `div` 4 + 1
+      checkedFirstRegionAbove 0 (RegionsPerUnit 2) (RegionWidth 4) (StripeIndex i)
+        `shouldBe` Left (RegionOutOfBounds (toInteger i * 8))
+    it "allows an offset larger than maxBound when the floor fits" $
+      checkedFirstRegionAbove minBound (RegionsPerUnit 2) (RegionWidth 1) (StripeIndex maxBound)
+        `shouldBe` Right (NameRange (maxBound - 1) maxBound)
+    it "rejects a negative index" $
+      checkedFirstRegionAbove 0 (RegionsPerUnit 1) (RegionWidth 1) (StripeIndex (-1))
+        `shouldBe` Left (InvalidRegionIndex (StripeIndex (-1)))
+    it "requires a positive run count and spacing" $
+      forM_ [0, -1] $ \n -> do
+        checkedFirstRegionAbove 0 (RegionsPerUnit n) (RegionWidth 1) (StripeIndex 0)
+          `shouldBe` Left (InvalidRegionsPerUnit (RegionsPerUnit n))
+        checkedFirstRegionAbove 0 (RegionsPerUnit 1) (RegionWidth n) (StripeIndex 0)
+          `shouldBe` Left (InvalidRegionWidth (RegionWidth n))
+        checkedNextRegion (RegionWidth n) (NameRange 0 maxBound)
+          `shouldBe` Left (InvalidRegionWidth (RegionWidth n))
 
   describe "rawFreshNameIn" $ do
     prop "allocates inside the range and fresh in the whole scope" $

@@ -35,6 +35,9 @@ module Control.Monad.Foil.Registry (
   RegionWidth (..),
   RegionsPerUnit (..),
   RegionLayout (..),
+  RegionError (..),
+  checkedFirstRegionAbove,
+  checkedNextRegion,
   regionsAbove,
   -- * The registry
   Registry,
@@ -247,9 +250,49 @@ data RegionLayout = RegionLayout
     -- ^ The next declaration's run.
   }
 
+-- | An invalid local-region request or a floor above 'maxBound'.
+--
+-- @since 0.7.0
+data RegionError
+  = InvalidRegionsPerUnit RegionsPerUnit
+  | InvalidRegionWidth RegionWidth
+  | InvalidRegionIndex StripeIndex
+  | RegionOutOfBounds Integer
+  deriving (Eq, Show)
+
+-- | Start a unit's first local region at @base + i * perUnit * width@.
+-- Only the resulting floor needs to fit in 'RawName'.
+--
+-- @since 0.7.0
+checkedFirstRegionAbove
+  :: RawName -> RegionsPerUnit -> RegionWidth -> StripeIndex
+  -> Either RegionError NameRange
+checkedFirstRegionAbove base count@(RegionsPerUnit perUnit) width index@(StripeIndex i)
+  | perUnit <= 0 = Left (InvalidRegionsPerUnit count)
+  | i < 0 = Left (InvalidRegionIndex index)
+  | otherwise = regionAt base width (toInteger i * toInteger perUnit)
+
+-- | Advance the floor by one width. As with 'nextRegion', this does
+-- not enforce a limit on the number of declarations in a unit.
+--
+-- @since 0.7.0
+checkedNextRegion :: RegionWidth -> NameRange -> Either RegionError NameRange
+checkedNextRegion width (NameRange lo _) = regionAt lo width 1
+
+-- The number of steps is non-negative, so only the upper bound can fail.
+regionAt :: RawName -> RegionWidth -> Integer -> Either RegionError NameRange
+regionAt base width@(RegionWidth w) steps
+  | w <= 0 = Left (InvalidRegionWidth width)
+  | lo > toInteger (maxBound :: RawName) = Left (RegionOutOfBounds lo)
+  | otherwise = Right (NameRange (fromInteger lo) maxBound)
+  where
+    lo = toInteger base + steps * toInteger w
+
 -- | Runs ascending from a base: the unit with stripe index @i@ starts its
 -- runs at @base + i * perUnit * width@, and each declaration's floor sits
 -- @width@ above the previous one. The top of every run is open.
+-- Non-positive spacings, negative indices and overflow raise an error.
+-- Use 'checkedFirstRegionAbove' and 'checkedNextRegion' to handle failures.
 --
 -- >>> let locals = regionsAbove 0 (RegionsPerUnit 0x10) (RegionWidth 0x100)
 -- >>> nameRangeLo (firstRegionOf locals (StripeIndex 2))
@@ -259,8 +302,7 @@ data RegionLayout = RegionLayout
 --
 -- @since 0.4.0
 regionsAbove :: RawName -> RegionsPerUnit -> RegionWidth -> RegionLayout
-regionsAbove base (RegionsPerUnit perUnit) (RegionWidth w) = RegionLayout
-  { firstRegionOf = \(StripeIndex i) ->
-      NameRange (base + i * perUnit * w) maxBound
-  , nextRegion = \(NameRange lo _) -> NameRange (lo + w) maxBound
+regionsAbove base count width = RegionLayout
+  { firstRegionOf = either (error . show) id . checkedFirstRegionAbove base count width
+  , nextRegion = either (error . show) id . checkedNextRegion width
   }
