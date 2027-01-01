@@ -162,3 +162,11 @@ spec = describe "importing into a session" $ do
         (s2, rs) <- replImport cache "Q" s1
         pure (rs, snd (replStep "compute x q" s2))
       result `shouldBe` Right ([LoadedModule "Q", Imported "Q"], [Computed "tt"])
+
+  it "reports exhaustion when the session reserves every negative name" $
+    withCache "exhausted" $ \dir -> do
+      let cache = Just dir
+          live = beginRepl (Foil.NameRange minBound (-1)) emptyEnv
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      (_, rs) <- replImport cache "P" live
+      rs `shouldBe` [Failed "no free stripe for P"]

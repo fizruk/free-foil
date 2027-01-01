@@ -51,6 +51,7 @@ module Language.MLTT.Artifact (
   StoredTerm (..),
   ArtifactError,
   makeArtifact,
+  artifactFits,
   loadArtifact,
   loadArtifactAfter,
   encodeArtifact,
@@ -268,6 +269,15 @@ makeArtifact name reservation source imports cm = withCheckedModule cm $ \_ env 
 
 -- * Loading
 
+-- | Relocation assumes consecutive names starting at the low end.
+-- A gap in an occupied range can invalidate that assumption.
+artifactFits :: Foil.Distinct n => Env n -> ModuleArtifact -> Foil.NameRange -> Bool
+artifactFits env artifact range =
+  case Blocks.withExtendScopeRange (ctxScope (envCtx env)) range
+         (length (artifactDecls artifact)) (\_ _ _ -> ()) of
+    Nothing -> False
+    Just () -> True
+
 -- | Load a checked module from its artifact, into an environment holding
 -- what its imports export: the same starting point 'checkModule' has.
 --
@@ -289,6 +299,8 @@ loadArtifact hashes range env artifact = do
   -- source checker, so check the qualified spellings before replay.
   checkNames Set.empty (artifactDecls artifact)
   mapM_ checkImport (artifactImports artifact)
+  unless (artifactFits env artifact range) $
+    Left (located "destination range is occupied or too small")
   relocation <-
     either (Left . located . renderArtifactError) Right $
       constantRelocation (artifactLayout artifact) range
