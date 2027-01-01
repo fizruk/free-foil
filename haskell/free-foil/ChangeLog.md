@@ -38,6 +38,7 @@ Fixes:
 
 New:
 
+- `reserveRanges` in `Control.Monad.Foil.Blocks` checks a batch against the current scope and outstanding reservations. Two requests for the same range conflict even before either unit allocates a name.
 - `thin` keeps the requested declarations of a fresh telescope and checks each type in its retained prefix. Use `closeAndThin` to include dependencies, and `openThinned` to restrict several terms to the same scope.
 - `closeSelection` finds the declarations required by a set of names in a fresh telescope. It reports dependencies on the starting scope separately.
 - For records with independent fields, use `grestrictAll` to collect missing names across fields. Use `grestrictOne` to stop at the first missing name and `gsupportOf` to combine the supports of the fields.
