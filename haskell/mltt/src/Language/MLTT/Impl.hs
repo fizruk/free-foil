@@ -814,20 +814,32 @@ withDecls
   -> [Raw.Decl]
   -> (forall l. Foil.DExt n l => ModuleEnv c l -> [CommandResult] -> r)
   -> r
-withDecls me _params _path [] cont = cont me []
-withDecls me params path (decl : decls) cont = case decl of
+withDecls = withDeclsIn ModuleBody
 
-  Raw.DeclDef loc name over ty value        -> define loc Public name over ty value
-  Raw.DeclPrivateDef loc name over ty value -> define loc Private name over ty value
+data DefinitionMode = ModuleBody | ReplInput
+
+duplicateDeclaration :: Raw.VarIdent -> ErrorMessage
+duplicateDeclaration name = "duplicate declaration of " <> prettyVarIdent name
+
+withDeclsIn
+  :: forall c n r. Foil.Distinct n
+  => DefinitionMode -> ModuleEnv c n -> [Raw.Param] -> Path -> [Raw.Decl]
+  -> (forall l. Foil.DExt n l => ModuleEnv c l -> [CommandResult] -> r)
+  -> r
+withDeclsIn _ me _params _path [] cont = cont me []
+withDeclsIn mode me params path (decl : decls) cont = case decl of
+
+  Raw.DeclDef loc name over ty value        -> define loc Public (qualify path name) over ty value
+  Raw.DeclPrivateDef loc name over ty value -> define loc Private (qualify path name) over ty value
 
   Raw.DeclNamespace _loc name inner ->
-    withDecls me params (path <> segments name) inner $ \meInner innerResults ->
-      withDecls meInner params path decls $ \meAfter rest ->
+    withDeclsIn mode me params (path <> segments name) inner $ \meInner innerResults ->
+      withDeclsIn mode meInner params path decls $ \meAfter rest ->
         cont meAfter (innerResults <> rest)
 
   Raw.DeclOpen _loc name ->
-    withDecls me { moduleEnv = env { envDeclared = openNamespace (qualify path name) (envDeclared env) } }
-              params path decls cont
+    let opened = openNamespace (qualify path name) (envDeclared env)
+     in withDeclsIn mode me { moduleEnv = env { envDeclared = opened } } params path decls cont
 
   Raw.DeclCheck _loc rawTerm rawType ->
     withParams env params (continue . Failed) $ \_tele envP ->
@@ -850,7 +862,7 @@ withDecls me params path (decl : decls) cont = case decl of
     env = moduleEnv me
 
     -- Continue with the remaining declarations, with one result in front.
-    continue result = withDecls me params path decls $ \me' rest ->
+    continue result = withDeclsIn mode me params path decls $ \me' rest ->
       cont me' (result : rest)
 
     -- Convert some raw terms, or report the identifiers that do not resolve.
@@ -867,7 +879,13 @@ withDecls me params path (decl : decls) cont = case decl of
             Left err -> continue (Failed (notInScope err))
             Right ts -> k (fmap desugar ts)
 
-    define loc visibility name over rawType rawValue =
+    -- Only definitions from this module enter envClosedOver, including
+    -- private ones. Imports and names introduced by open do not.
+    define _ _ full _ _ _
+      | ModuleBody <- mode
+      , Map.member full (envClosedOver env) =
+          continue (Failed (duplicateDeclaration full))
+    define loc visibility full over rawType rawValue =
       withParams env params (continue . Failed) $ \tele envP ->
         withElaborated envP (Two rawType rawValue) $ \(Two ty value) ->
           case check (envCtx envP) ty universe >> check (envCtx envP) value ty of
@@ -888,13 +906,12 @@ withDecls me params path (decl : decls) cont = case decl of
                       -- motion, so nothing can escape the stripe.
                       Blocks.withFreshInBlock (moduleBlock me) (ctxScope (envCtx env)) $ \binder block' ->
                         let ctx' = extend (envCtx env) binder ty' (Just value')
-                            full = qualify path name
                             extended = extendEnv ctx' binder full visibility env
                             env' = extended
                               { envClosedOver = Map.insert full
                                   (over', Foil.nameOf binder)
                                   (envClosedOver extended) }
-                         in withDecls (ModuleEnv block' env') params path decls $ \me'' rest ->
+                         in withDeclsIn mode (ModuleEnv block' env') params path decls $ \me'' rest ->
                               cont me''
                                 (Defined (renderVarIdent full) (map renderVarIdent over') : rest)
 
@@ -921,7 +938,7 @@ replStep :: SourceText -> Repl c -> (Repl c, [CommandResult])
 replStep input (Repl me) = case parseDecls input of
   Left err -> (Repl me, [Failed ("parse error: " <> err)])
   Right decls ->
-    withDecls me [] [] decls $ \me' results -> (Repl me', results)
+    withDeclsIn ReplInput me [] [] decls $ \me' results -> (Repl me', results)
 
 -- | Parse and interpret one source.
 --

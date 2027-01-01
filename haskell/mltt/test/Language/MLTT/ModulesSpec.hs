@@ -63,6 +63,40 @@ spec = do
         , "module B", "import A" ]))
         `shouldSatisfy` any ("import cycle" `isInfixOf`)
 
+  describe "duplicate declarations" $ do
+    forM_ ["def", "private def"] $ \first ->
+      forM_ ["def", "private def"] $ \second ->
+        it ("rejects " <> second <> " x after " <> first <> " x") $
+          run (unlines
+            [ "module M"
+            , first <> " x : 𝟙 := tt"
+            , second <> " x : 𝟙 → 𝟙 := λ y ⇒ y"
+            , "compute x" ])
+            `shouldBe` [EnteredModule "M", Defined "x" [], Failed "duplicate declaration of x", Computed "tt"]
+
+    it "checks the full name across namespace blocks and dotted definitions" $
+      failures (run (unlines
+        [ "module M"
+        , "namespace N where"
+        , "  def x : 𝟙 := tt"
+        , "namespace N where"
+        , "  private def x : 𝟙 := tt"
+        , "def N.x : 𝟙 := tt" ]))
+        `shouldBe` replicate 2 "duplicate declaration of N.x"
+
+    it "allows a local definition after an import or open" $
+      failures (run (unlines
+        [ "module P"
+        , "def x : 𝟙 := tt"
+        , "module M"
+        , "import P"
+        , "def x : 𝟙 := tt"
+        , "namespace N where"
+        , "  def y : 𝟙 := tt"
+        , "open N"
+        , "def y : 𝟙 := tt" ]))
+        `shouldBe` []
+
   describe "namespaces and qualified names" $ do
     it "qualifies a declaration by its namespace, not by its module" $
       run (withClient "check Nat.quadruple : Π (A : 𝕌) → (A → A) → A → A")

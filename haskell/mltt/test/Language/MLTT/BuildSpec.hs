@@ -78,18 +78,20 @@ spec = do
       fmap checkedNames r3 `shouldBe` Right ["Q", "R"]
       fmap loadedNames r3 `shouldBe` Right ["P", "S", "T", "U"]
 
-  describe "a private definition shadowing an export" $
+  describe "public and private definitions with the same short name" $
     forM_ [Sequential, Linked, Parallel] $ \mode ->
-      it ("imports the same binding after reloading P in " <> show mode) $ do
-        let p = oneModule (sourceLines
-                  [ "module P"
-                  , "def x : 𝟙 := tt"
-                  , "private def x : 𝟙 → 𝟙 := λ y ⇒ y" ])
-            q = oneModule (sourceLines ["module Q", "import P", "def q : 𝟙 := x"])
+      it ("rejects duplicates and caches distinct definitions in " <> show mode) $ do
+        let public = "def x : 𝟙 := tt"
+            private = "private def x : 𝟙 → 𝟙 := λ y ⇒ y"
+            duplicate = oneModule (sourceLines ["module P", public, private])
+            p = oneModule (sourceLines ["module P", public, "namespace N where", "  " <> private])
+            q = oneModule (sourceLines ["module Q", "import P", "open N", "def q : 𝟙 := x"])
         cold <- buildModules mode Nothing [p, q]
         fmap succeeded cold `shouldBe` Right True
         dir <- (</> ("mltt-export-spec-" <> show mode)) <$> getTemporaryDirectory
         bracket_ (createDirectory dir) (removePathForcibly dir) $ do
+          rejected <- buildModules mode (Just dir) [duplicate]
+          rejected `shouldBe` Right [EnteredModule "P", Defined "x" [], Failed "duplicate declaration of x"]
           initial <- buildModules mode (Just dir) [p]
           fmap succeeded initial `shouldBe` Right True
           warm <- buildModules mode (Just dir) [p, q]
