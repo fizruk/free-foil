@@ -38,6 +38,7 @@ Fixes:
 
 New:
 
+- `afterImport` preserves the original allocation range of a block. It rejects imports that overlap the session or earlier imports, including unused parts of their reservations.
 - `reserveRanges` in `Control.Monad.Foil.Blocks` checks a batch against the current scope and outstanding reservations. Two requests for the same range conflict even before either unit allocates a name.
 - `thin` keeps the requested declarations of a fresh telescope and checks each type in its retained prefix. Use `closeAndThin` to include dependencies, and `openThinned` to restrict several terms to the same scope.
 - `closeSelection` finds the declarations required by a set of names in a fresh telescope. It reports dependencies on the starting scope separately.

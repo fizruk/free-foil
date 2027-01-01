@@ -99,6 +99,28 @@ spec = do
           Foil.nameId (Foil.nameOf b2) `shouldBe` 8
           extWithinRanges (blockExt block2) `shouldBe` [NameRange 7 9]
 
+  describe "afterImport" $ do
+    let session = NameRange 0 3
+        imported = NameRange 4 7
+    it "keeps the original allocation range after composing adjacent bounds" $
+      withFreshInBlock (beginBlock session) Foil.emptyScope $ \x block -> do
+        let scope = Foil.extendScope x Foil.emptyScope
+            result = withExtendScopeRange scope imported 1 $ \larger _ added -> do
+              resumed <- afterImport block added
+              let next = withFreshInBlock resumed larger $ \y _ -> Foil.nameId (Foil.nameOf y)
+              pure (blockRange resumed, extWithinRanges (blockExt resumed), next)
+        result `shouldBe` Just (Right (session, [NameRange 0 7], 1))
+    it "rejects a conflict with unused space in an earlier import" $ do
+      let extra = NameRange 6 6
+          result = do
+            first <- afterImport (beginBlock session) (extWithinRefl imported)
+            afterImport first (extWithinRefl extra)
+      fmap blockRange result `shouldBe` Left (ReservationOverlap extra (NameRange 0 7))
+    it "rejects a range crossing the session boundary" $ do
+      let across = NameRange 3 4
+      fmap blockRange (afterImport (beginBlock session) (extWithinRefl across))
+        `shouldBe` Left (ReservationOverlap across session)
+
   describe "composeExtWithin" $ do
     it "collects a chain's reservations exactly, coalescing adjacent ones" $ do
       extWithinRanges
