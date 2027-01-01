@@ -224,7 +224,10 @@ makeArtifact
   -> ModuleArtifact
 makeArtifact name reservation source imports cm = withCheckedModule cm $ \_ env _ ->
   let Foil.NameRange lo hi = reservation
-      emptyAt base = Foil.NameRange base (base - 1)
+      -- There is no predecessor of minBound to use as an upper bound.
+      emptyAt base
+        | base == minBound = Foil.NameRange 0 (-1)
+        | otherwise = Foil.NameRange base (base - 1)
       layout = StoredLayout
         { storedConstants =
             maybe (emptyAt lo) id (spanOfNames (map Foil.nameId own))

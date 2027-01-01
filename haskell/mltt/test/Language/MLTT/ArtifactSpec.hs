@@ -10,6 +10,7 @@ module Language.MLTT.ArtifactSpec (spec) where
 
 import           Control.Monad.Foil.Registry (StripeIndex (..))
 import qualified Control.Monad.Foil           as Foil
+import           Control.Monad.Free.Foil.Artifact (storedConstants)
 import           Data.Map                     (Map)
 import qualified Data.Map                     as Map
 import           Test.Hspec
@@ -91,6 +92,23 @@ spec = do
   describe "the wire format" $ do
     it "round-trips through encode and decode" $
       decodeArtifact (encodeArtifact (art "S")) `shouldBe` Right (art "S")
+
+    let empty = oneModule (sourceLines ["module Empty", "compute tt"])
+        save range = makeArtifact "Empty" range (contentHash (Raw.printTree empty)) []
+                       (checkModule range emptyEnv empty)
+    it "round-trips an empty module whose stripe starts at minBound" $ do
+      let cached = save (Foil.NameRange minBound minBound)
+      storedConstants (artifactLayout cached) `shouldSatisfy`
+        (\(Foil.NameRange lo hi) -> lo > hi)
+      decodeArtifact (encodeArtifact cached) `shouldBe` Right cached
+
+    it "rejects a full constants range with no declarations" $ do
+      let cached = save (Foil.NameRange (-1) (-1))
+          layout = (artifactLayout cached) { storedConstants = Foil.NameRange minBound maxBound }
+          count = 2 * (toInteger (maxBound :: Int) + 1)
+      decodeArtifact (encodeArtifact cached { artifactLayout = layout })
+        `shouldBe` Left ("malformed artifact: the constants range holds " <> show count
+                         <> " names for 0 declarations")
 
     it "stores fully qualified spellings, not names" $
       map adSpelling (artifactDecls (art "S")) `shouldBe` ["s", "sbase"]
