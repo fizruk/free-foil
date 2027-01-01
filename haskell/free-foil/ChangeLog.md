@@ -41,6 +41,7 @@ Fixes:
 
 New:
 
+- `Control.Monad.Foil.Link` lets workers share one opening of a base environment. Only units from that opening can be linked. Each language supplies the rules for checking inputs and merging results.
 - `Ref unit slot` in `Control.Monad.Free.Foil.Artifact` identifies a declaration by its checked unit and slot. Use it with `termSpellings` and `constantRelocation` when several declarations have the same display name.
 - `afterImport` preserves the original allocation range of a block. It rejects imports that overlap the session or earlier imports, including unused parts of their reservations.
 - `reserveRanges` in `Control.Monad.Foil.Blocks` checks a batch against the current scope and outstanding reservations. Two requests for the same range conflict even before either unit allocates a name.
