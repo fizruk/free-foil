@@ -1066,13 +1066,16 @@ supportOf = \case
   Node node -> bifoldMap supportOfScopedAST supportOf node
 
 -- | The support of a scoped term, in the scope /outside/ its binder.
+-- Restricting the AST reuses the whole binder. If a field can discard a
+-- cache when restricted on its own, the stored AST still needs every name
+-- in that cache.
 --
 -- @since 0.4.0
 supportOfScopedAST
   :: (Foil.CoSinkable binder, Bifoldable sig, Foil.PayloadSupport (Foil.Payload binder))
   => ScopedAST binder sig n -> Foil.NameSet n
 supportOfScopedAST (ScopedAST binder body) =
-  Foil.supportUnder binder (supportOf body)
+  Foil.supportUnderWith Foil.payloadSupport binder (supportOf body)
 
 -- | Retain every occurrence, including those in annotations and pattern
 -- fields. The signature's 'Bifoldable' instance must visit every subterm,
