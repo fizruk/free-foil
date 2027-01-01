@@ -358,7 +358,9 @@ type role Thinned nominal nominal nominal nominal
 
 -- | Keep exactly the requested declarations in their original order.
 -- The starting scope stays intact. Restrict each retained payload to
--- the prefix before its binder.
+-- the prefix before its binder. For example, if only a disposable cache
+-- on @x@ mentions an earlier @a@, keeping @x@ alone succeeds. The payload's
+-- 'Restrictable' instance must drop or rebuild that cache.
 --
 -- In @(A : U) (x : A) (f : A → A)@, keeping just @f@ fails with
 -- @MissingDependencies f {A}@. Use 'closeAndThin' to include @A@.

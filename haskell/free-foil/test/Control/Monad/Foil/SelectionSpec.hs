@@ -107,7 +107,10 @@ spec = do
           Right (observe kept scope) `shouldBe` expected graph (reachable graph (ids roots))
           case restrictToAll scope roots of
             Left _ -> expectationFailure "a requested name was dropped"
-            Right smaller -> nameSetToList (sink smaller) `shouldBe` nameSetToList roots
+            Right smaller -> do
+              nameSetToList (sink smaller) `shouldBe` nameSetToList roots
+              let outside = supportUnder (patternOf kept) smaller
+              ids outside `shouldBe` ids (external (closeSelection fresh roots))
 
   it "agrees with direct thinning for every further selection" $
     forRequests $ \base fresh _ roots ->
