@@ -127,3 +127,46 @@ spec = describe "importing into a session" $ do
             (_, rs) <- replImport cache "Q" live
             rs `shouldBe` [Failed "stale artifact for Q: import P has no known content hash"]
         _ -> expectationFailure "expected one module"
+
+  it "relocates an independent module and its references to its own definitions" $
+    withCache "independent" $ \dir -> do
+      let cache = Just dir
+          q = sourceLines ["module Q", "def f : 𝟙 → 𝟙 := λ y ⇒ y", "def q : 𝟙 → 𝟙 := f"]
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      _ <- buildModules Sequential cache (modsOf [q])
+      (s1, _) <- replImport cache "P" bareSession
+      (s2, rs) <- replImport cache "Q" s1
+      rs `shouldBe` [LoadedModule "Q", Imported "Q"]
+      snd (replStep "compute q" s2) `shouldBe` [Computed "λ x0 ⇒ x0"]
+      snd (replStep "compute q base" s2) `shouldBe` [Computed "tt"]
+
+  it "keeps the session's last free name for a later definition" $
+    withCache "reserved" $ \dir -> do
+      let cache = Just dir
+          Foil.NameRange lo _ = stripeRange (StripeIndex 0)
+          live = beginRepl (Foil.NameRange lo lo) emptyEnv
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      (s1, rs) <- replImport cache "P" live
+      rs `shouldBe` [LoadedModule "P", Imported "P"]
+      let (s2, ds) = replStep "def x : 𝟙 := base" s1
+      ds `shouldBe` [Defined "x" []]
+      snd (replStep "compute x" s2) `shouldBe` [Computed "tt"]
+
+  it "loads a client whose original stripe now holds an interactive definition" $
+    withCache "interactive" $ \dir -> do
+      let cache = Just dir
+      _ <- buildModules Sequential cache (modsOf [srcP, srcQ])
+      result <- buildModulesWith Sequential cache (modsOf [srcP]) $ \registry env _ -> do
+        let live = sessionOver registry env
+            (s1, _) = replStep "def x : 𝟙 → 𝟙 := λ y ⇒ y" live
+        (s2, rs) <- replImport cache "Q" s1
+        pure (rs, snd (replStep "compute x q" s2))
+      result `shouldBe` Right ([LoadedModule "Q", Imported "Q"], [Computed "tt"])
+
+  it "reports exhaustion when the session reserves every negative name" $
+    withCache "exhausted" $ \dir -> do
+      let cache = Just dir
+          live = beginRepl (Foil.NameRange minBound (-1)) emptyEnv
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      (_, rs) <- replImport cache "P" live
+      rs `shouldBe` [Failed "no free stripe for P"]

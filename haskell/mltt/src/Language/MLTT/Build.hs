@@ -52,7 +52,7 @@ import           Control.Exception        (evaluate)
 import           Control.Monad            (foldM, forM, forM_, unless)
 import qualified Control.Monad.Foil       as Foil
 import qualified Control.Monad.Foil.Blocks as Blocks
-import           Control.Monad.Foil.Registry (StripeIndex (..))
+import           Control.Monad.Foil.Registry (StripeIndex (..), StripeSize (..))
 import qualified Data.ByteString          as BS
 import qualified Data.ByteString.Lazy     as BSL
 import           Data.Char                (isSpace)
@@ -71,7 +71,7 @@ import           System.Exit              (exitFailure)
 import           System.FilePath          ((</>))
 import           System.IO                (hFlush, isEOF, stdout)
 
-import           Control.Monad.Free.Foil.Artifact (storedConstants)
+import           Control.Monad.Free.Foil.Artifact (nameRangesOverlap, storedConstants)
 import           Language.MLTT.Artifact
 import           Language.MLTT.Impl
 import           Language.MLTT.Impl.Generated (SourceText (..), parseImports,
@@ -159,8 +159,9 @@ sessionOver registry env =
 --
 -- A module the world does not hold is loaded from the cache: the module and
 -- its missing imports, dependency-first, each artifact loaded over the
--- session's current scope at its recorded stripe, so the session's evidence
--- grows by the imports' stripes ('Blocks.composeExtWithin') and the session
+-- session's current scope. An occupied range or one reserved for interactive
+-- definitions requires relocation. The session's evidence grows by the
+-- imports' stripes ('Blocks.composeExtWithin') and the session
 -- keeps allocating in its own stripe over the enlarged scope
 -- ('Blocks.resumeBlock'). Staleness is checked exactly as in the builder:
 -- an artifact's import hashes must match the modules in the session.
@@ -254,6 +255,28 @@ data Importing c where
     :: Foil.DExt c n
     => Blocks.Block c n -> Env n -> SessionView n -> Importing c
 
+-- | Prefer the original names. Otherwise try the build's negative stripes,
+-- skipping the entire interactive reservation, including its unused names.
+importRange
+  :: Foil.Distinct n => Foil.NameRange -> Env n -> ModuleArtifact
+  -> Either ErrorMessage Foil.NameRange
+importRange reserved env a
+  | available preferred = Right preferred
+  | length (artifactDecls a) > width = noRoom
+  | otherwise = search 0
+  where
+    preferred = storedConstants (artifactLayout a)
+    available r = not (nameRangesOverlap reserved r) && artifactFits env a r
+    StripeSize width = stripeSize
+    -- Stripe i ends at -1 - i * width. Skip past a reservation in one step.
+    search i
+      | i > maxBound `div` width = noRoom
+      | nameRangesOverlap reserved r = search ((-1 - Foil.nameRangeLo reserved) `div` width + 1)
+      | artifactFits env a r = Right r
+      | otherwise = search (i + 1)
+      where r = stripeRange (StripeIndex i)
+    noRoom = Left ("no free stripe for " <> prettyVarIdent (artifactModule a))
+
 -- | Load the gathered artifacts over the session, dependency-first, and
 -- bring the imported module's exports into the session's view.
 loadImports
@@ -274,7 +297,8 @@ loadImports artifacts name (Repl me) =
               <> [Imported (renderVarIdent name)] )
   where
     step (Importing block env view) a = do
-      cm <- loadArtifact (envHashes env) (storedConstants (artifactLayout a)) env a
+      range <- importRange (Blocks.blockRange block) env a
+      cm <- loadArtifact (envHashes env) range env a
       withCheckedModule cm $ \ext env' _ ->
         case Blocks.resumeBlock (Blocks.blockRange block)
                (Blocks.composeExtWithin (Blocks.blockExt block) ext) of
