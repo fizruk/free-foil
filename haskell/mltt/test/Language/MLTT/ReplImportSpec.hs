@@ -115,3 +115,15 @@ spec = describe "importing into a session" $ do
       copyFile (dir </> "P.mltta") (dir </> "Q.mltta")
       (_, rs) <- replImport cache "Q" bareSession
       rs `shouldBe` [Failed "expected an artifact for Q, found P"]
+
+  it "does not infer the version of an untracked dependency from disk" $
+    withCache "untracked" $ \dir -> do
+      let cache = Just dir
+      _ <- buildModules Sequential cache (modsOf [srcP, srcQ])
+      case modsOf [srcP] of
+        [p] -> withCheckedModule (checkModule (stripeRange (StripeIndex 0)) emptyEnv p) $
+          \_ env _ -> do
+            let live = beginRepl (stripeRange (StripeIndex 9)) env
+            (_, rs) <- replImport cache "Q" live
+            rs `shouldBe` [Failed "stale artifact for Q: import P has no known content hash"]
+        _ -> expectationFailure "expected one module"

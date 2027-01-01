@@ -50,6 +50,7 @@ import qualified Control.Monad.Foil           as Foil
 import qualified Control.Monad.Foil.Blocks    as Blocks
 import           Control.Monad.Foil.Registry  (StripeIndex (..))
 import qualified Control.Monad.Foil.Registry  as Registry
+import           Data.Binary                  (Binary)
 import           Data.Functor.Compose         (Compose (..))
 import           Data.Functor.Identity        (Identity (..))
 import           Control.Monad.Free.Foil      (AST (Var), UnresolvedName (..))
@@ -87,6 +88,12 @@ import           Language.MLTT.Typecheck
 -- a 'Foil.Name' is an allocation artefact and cannot be written to disk.
 type Display = Foil.NameMap
 
+-- | Checksum of a module source or checked artifact.
+newtype ContentHash = ContentHash Integer
+  deriving (Eq, Show, Generic)
+
+instance Binary ContentHash
+
 -- | Everything carried from one declaration to the next.
 data Env n = Env
   { envCtx      :: Ctx Raw.BNFC'Position n
@@ -98,6 +105,8 @@ data Env n = Env
     -- ^ Those declarations of the current module that are public.
   , envModules  :: Map Raw.VarIdent (Table (Foil.Name n))
     -- ^ What each module checked so far exports.
+  , envHashes   :: Map Raw.VarIdent ContentHash
+    -- ^ Versions of the modules built or loaded in this environment.
   , envDisplay  :: Display n Raw.VarIdent
     -- ^ What each top-level name is called.
   , envManifest :: Table (Term n)
@@ -121,7 +130,7 @@ data Env n = Env
 
 -- | An empty environment, before any module is checked.
 emptyEnv :: Env Foil.VoidS
-emptyEnv = Env emptyCtx Map.empty Map.empty Map.empty Foil.emptyNameMap Map.empty Map.empty
+emptyEnv = Env emptyCtx Map.empty Map.empty Map.empty Map.empty Foil.emptyNameMap Map.empty Map.empty
 
 -- | Extend an environment with one top-level definition.
 --
@@ -143,6 +152,7 @@ extendEnv ctx binder full visibility env = Env
   , envDeclared = Map.insert full name (Foil.sink1 (envDeclared env))
   , envExports  = export visibility full name (Foil.sink1 (envExports env))
   , envModules  = getCompose (Foil.sink1 (Compose (envModules env)))
+  , envHashes   = envHashes env
   , envDisplay  = Foil.insertNameBinder binder full (envDisplay env)
   , envManifest = Foil.sink1 (envManifest env)
   , envClosedOver = getCompose (Foil.sink1 (Compose (envClosedOver env)))
@@ -609,6 +619,7 @@ mergeEnvs union scope envA envB = Env
   , envModules  = Map.union
       (getCompose (sunkTo scope (Compose (envModules envA))))
       (getCompose (sunkTo scope (Compose (envModules envB))))
+  , envHashes   = Map.union (envHashes envA) (envHashes envB)
   , envDisplay  = Blocks.unionNameMaps union (envDisplay envA) (envDisplay envB)
   , envManifest = Map.empty
   , envClosedOver = Map.empty
@@ -625,7 +636,9 @@ sunkTo _scope = Foil.sink1
 -- | Record what a module exported, once it is checked.
 finishModule :: Raw.VarIdent -> Env l -> Env l
 finishModule name env =
-  env { envModules = Map.insert name (envExports env) (envModules env) }
+  env { envModules = Map.insert name (envExports env) (envModules env)
+      , envHashes = Map.delete name (envHashes env)
+      }
 
 -- | Exactly two of something.
 --
