@@ -76,6 +76,7 @@ import           Data.List                 (foldl')
 import           Data.Map                  (Map)
 import           GHC.Generics              (Generic)
 import qualified Data.Map                  as Map
+import qualified Data.Set                  as Set
 
 import           Language.MLTT.Eval        (Def (..))
 import           Language.MLTT.Impl
@@ -292,6 +293,9 @@ loadArtifact
   -> ModuleArtifact
   -> Either ArtifactError (CheckedModule c)
 loadArtifact hashes range env artifact = do
+  -- Older writers accepted repeated definitions. A cache hit skips the
+  -- source checker, so check the qualified spellings before replay.
+  checkNames Set.empty (artifactDecls artifact)
   mapM_ checkImport (artifactImports artifact)
   relocation <-
     either (Left . located . renderArtifactError) Right $
@@ -299,6 +303,12 @@ loadArtifact hashes range env artifact = do
                          (artifactSpellings artifact) (envDeclared env')
   go relocation (Blocks.beginBlock range) env' (artifactDecls artifact)
   where
+    checkNames _ [] = Right ()
+    checkNames seen (d : ds)
+      | Set.member name seen = Left (located (duplicateDeclaration name))
+      | otherwise = checkNames (Set.insert name seen) ds
+      where name = adSpelling d
+
     checkImport (m, h) = case Map.lookup m hashes of
       Just h' | h' == h -> Right ()
       Just _ -> Left (stale <> prettyVarIdent m <> " has changed since then")

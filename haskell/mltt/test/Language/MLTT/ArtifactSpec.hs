@@ -109,6 +109,14 @@ spec = do
             Right _  -> expectationFailure "decoded a version 1 artifact"
 
   describe "loading" $ do
+    it "rejects a cached module with a duplicate declaration" $ do
+      let p = oneModule (sourceLines ["module P", "def x : 𝟙 := tt", "private def y : 𝟙 := tt"])
+          original = artifactsOf [p] Map.! "P"
+          cached = original { artifactDecls = [d { adSpelling = "x" } | d <- artifactDecls original] }
+      case loadArtifact Map.empty (stripeRange (StripeIndex 0)) emptyEnv cached of
+        Left err -> err `shouldContain` "duplicate declaration of x"
+        Right _ -> expectationFailure "loaded two declarations of x"
+
     it "reconstructs the very names the check allocated" $
       case loadArtifact Map.empty (stripeRange (StripeIndex 0)) emptyEnv (art "P") of
         Left err  -> expectationFailure err
