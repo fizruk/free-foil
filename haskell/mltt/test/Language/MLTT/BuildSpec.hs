@@ -68,15 +68,36 @@ spec = do
       -- module's compute commands are not re-run.
       r2 <- buildModules Linked (Just dir) ms
       fmap loadedNames r2 `shouldBe` Right ["P", "Q", "R", "S", "T", "U"]
-      -- Adding a declaration to Q dirties Q, and R through its recorded
-      -- import hash; but R's own declarations come out unchanged, so its
-      -- content hash is the same and U is loaded: early cutoff.
+      -- A change to Q propagates through R to U.
       let ms' = [ if moduleName m == moduleName (oneModule srcQ)
                     then oneModule srcQ' else m
                 | m <- ms ]
       r3 <- buildModules Linked (Just dir) ms'
-      fmap checkedNames r3 `shouldBe` Right ["Q", "R"]
-      fmap loadedNames r3 `shouldBe` Right ["P", "S", "T", "U"]
+      fmap checkedNames r3 `shouldBe` Right ["Q", "R", "U"]
+      fmap loadedNames r3 `shouldBe` Right ["P", "S", "T"]
+      -- A command changes Q's source but leaves its declarations and imports alone.
+      let q = oneModule (srcQ' <> sourceLines ["check q : 𝟙"])
+      r4 <- buildModules Linked (Just dir)
+              [if moduleName m == moduleName q then q else m | m <- ms']
+      fmap checkedNames r4 `shouldBe` Right ["Q"]
+      fmap loadedNames r4 `shouldBe` Right ["P", "R", "S", "T", "U"]
+
+  describe "a change visible through a type alias" $
+    forM_ [Sequential, Linked, Parallel] $ \mode ->
+      it ("agrees with a clean build after changing the type in " <> show mode) $ do
+        let chain ty = map oneModule
+              [ sourceLines ["module P", "def A : 𝕌 := " <> ty]
+              , sourceLines ["module Q", "import P", "def B : 𝕌 := A"]
+              , sourceLines ["module R", "import Q", "def r : B := tt"] ]
+            changed = chain "𝟙 → 𝟙"
+        dir <- (</> ("mltt-chain-spec-" <> show mode)) <$> getTemporaryDirectory
+        bracket_ (createDirectory dir) (removePathForcibly dir) $ do
+          initial <- buildModules mode (Just dir) (chain "𝟙")
+          fmap succeeded initial `shouldBe` Right True
+          cold <- buildModules mode Nothing changed
+          fmap succeeded cold `shouldBe` Right False
+          warm <- buildModules mode (Just dir) changed
+          warm `shouldBe` cold
 
   describe "public and private definitions with the same short name" $
     forM_ [Sequential, Linked, Parallel] $ \mode ->
