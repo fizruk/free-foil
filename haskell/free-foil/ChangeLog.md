@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `withFreshInBlock` returns `Left (BlockExhausted range)` when allocation fails. On success it returns `Right` of the continuation's result. The continuation receives a `FreshBinder`. Use `binderOf` to recover the `NameBinder`.
 - `supportOf` is now a method of `Restrictable`. Existing imports from `Control.Monad.Free.Foil` still work. If you supply type arguments explicitly, replace `supportOf @binder @sig` with `supportOf @(AST binder sig)`.
 - Removed `assertDistinct`. In the scope of `a₀`, the stored binder in `λx₀. x₀` shadows `a₀`. Weakening a reference to `a₀` under it would capture that reference. Use `withScoped` to open the body, or `withOpenedBinder` to extend a substitution. To keep the original ids, use `classifyBinder` with `withFreshExt` or `checkFreshPattern` with `withFreshPatternExt`.
 - `withThinnedNameBinderList` now takes a `FreshPattern`. Check a stored list with `checkFreshPattern scope binders`, or pass the fresh pattern from `withOpenedNames` or `withOpenedTelescope`. Keeping a binder that shadows an outer name could capture a reference to that name. The continuation now gets `DExt` for both extensions.

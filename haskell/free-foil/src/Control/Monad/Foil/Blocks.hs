@@ -51,6 +51,7 @@ module Control.Monad.Foil.Blocks (
   afterImport,
   blockRange,
   blockExt,
+  AllocationError (..),
   withFreshInBlock,
   -- * Bulk extension of a scope by a range
   withExtendScopeRange,
@@ -288,25 +289,33 @@ blockRange (UnsafeBlock range _) = range
 blockExt :: Block c l -> ExtWithin c l
 blockExt (UnsafeBlock _ ext) = ext
 
--- | Allocate a fresh name in the block's range, stepping the evidence in
--- the same motion. Fails with 'error' only on an exhausted range, exactly
--- as 'withFreshIn' does.
+-- | The block has no successor left in its allocation range.
 --
--- >>> withFreshInBlock (beginBlock (NameRange 7 9)) emptyScope (\b block -> (nameId (nameOf b), extWithinRanges (blockExt block)))
--- (7,[NameRange {nameRangeLo = 7, nameRangeHi = 9}])
+-- @since 0.7.0
+data AllocationError = BlockExhausted NameRange
+  deriving (Eq, Show)
+
+-- | Allocate after the greatest name in use in the block's range, or at
+-- the lower bound if none is in use. An empty range or an occupied upper
+-- bound gives 'BlockExhausted', even if there are gaps. In that case the
+-- continuation is skipped.
+--
+-- >>> withFreshInBlock (beginBlock (NameRange 7 9)) emptyScope (\b block -> (nameId (nameOf (binderOf b)), extWithinRanges (blockExt block)))
+-- Right (7,[NameRange {nameRangeLo = 7, nameRangeHi = 9}])
 --
 -- @since 0.4.0
 withFreshInBlock
   :: Distinct l
   => Block c l  -- ^ The block to allocate from.
   -> Scope l    -- ^ The ambient scope.
-  -> (forall l'. DExt l l' => NameBinder l l' -> Block c l' -> r)
-  -> r
-withFreshInBlock (UnsafeBlock range ext) scope cont =
-  withFreshIn range scope $ \binder ->
-    case extWithinStep binder ext of
-      Just ext' -> cont binder (UnsafeBlock range ext')
-      Nothing   -> error "impossible: withFreshIn allocated outside its own range"
+  -> (forall l'. DExt l l' => FreshBinder l l' -> Block c l' -> r)
+  -> Either AllocationError r
+withFreshInBlock (UnsafeBlock range (UnsafeExtWithin ranges)) scope cont =
+  maybe (Left (BlockExhausted range)) Right $
+    tryWithFreshIn range scope $ \binder ->
+      -- The binder is fresh in the whole scope and lies in the block's
+      -- range, which the evidence already covers.
+      cont (UnsafeFreshBinder binder) (UnsafeBlock range (UnsafeExtWithin ranges))
 
 -- | Extend a scope with the first @k@ names of a range, in one step.
 --
