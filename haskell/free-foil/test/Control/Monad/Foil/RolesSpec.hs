@@ -20,6 +20,7 @@ import           Test.ShouldNotTypecheck   (shouldNotTypecheck)
 
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks
+import qualified Control.Monad.Foil.Link as L
 import           Control.Monad.Foil.Restriction (Target)
 import           Control.Monad.Foil.Telescope (Telescope (..), Thinned, thin)
 import qualified Control.Monad.Foil.Regions as R
@@ -112,6 +113,20 @@ sunk1Via _ = sink1
 
 spec :: Spec
 spec = do
+  describe "linking requires one opening" $ do
+    it "rejects a change of opening on a base" $
+      rejected (coerce :: L.Base w c i f p -> L.Base v c i f p)
+    it "rejects a change of opening on a unit" $
+      rejected (coerce :: L.Unit w c f p -> L.Unit v c f p)
+    it "rejects units from separate openings of the same environment" $ do
+      let build () = Just (L.Extension (extWithinRefl (NameRange 0 0)) emptyScope emptyScope)
+          rules = L.Merge Nothing (\_ s _ _ -> Just s)
+      rejected $ L.withBase build rules $ \a ->
+        L.withBase build rules $ \b -> do
+          x <- L.admit a ()
+          y <- L.admit b ()
+          () <$ L.link x y
+
   describe "coerce cannot change a scope index" $ do
     it "of a Name" $
       withFresh emptyScope $ \x -> rejected (nameId (anyName (nameOf x)))
