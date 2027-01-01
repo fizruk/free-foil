@@ -1,53 +1,14 @@
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE GADTs               #-}
-{-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
--- | Module parameters as a labelled telescope, and closing a declaration over
--- the parameters it uses.
---
--- The telescope itself (the type, its pattern instances, and the dependency
--- closure) lives in the library, in "Control.Monad.Foil.Telescope". What stays in the demo is the
--- instantiation: labels are spellings, payloads are types, and 'discharge'
--- folds the closed type into @Π@s and the value into @λ@s.
---
--- A parametrised module
---
--- > module Group (A : 𝕌) (m : A → A → A) ;
--- > def twice : A → A := λ x ⇒ m x x
---
--- checks every declaration with its parameters in scope, and then closes each
--- one over exactly the parameters that declaration turns out to use, so that
--- what leaves the module is an ordinary closed definition
--- @Group.twice : Π (A : 𝕌) → Π (m : A → A → A) → A → A@. A declaration that
--- uses no parameter is closed over nothing and stays a plain constant. An
--- optional @over (…)@ clause states that set in the source, and is checked
--- against the computed one by 'checkDischarge'.
---
--- == Where the scope restriction is
---
--- This is the place the demo needs free-foil\'s scope /restriction/ rather than
--- its extension. Checking happens in the scope @p@ that the parameters extend
--- the module\'s scope @n@ to; the result has to come back to @n@, because @n@ is
--- where the module\'s exports live and where the next module starts.
---
--- It is done in three steps, and the point of the arrangement is that the term
--- is walked a fixed number of times rather than once per parameter:
---
--- 1. 'supportOf' the type and the value, once each.
--- 2. 'closeSelection' closes that set and any explicitly retained
---    parameters under their types.
---    Keeping @(x : A)@ puts @A@ into the result, so @A@ has to be kept as
---    well. One pass from the inside out is enough, since a parameter\'s type
---    mentions only the parameters before it.
--- 3. 'Foil.withThinnedNameBinderList' cuts the chain of binders down to that
---    set in one step, and 'discharge' rebuilds the abstractions along the
---    thinned chain, restricting each parameter type and the body into it.
---
--- The alternative, asking 'unsinkAST' at every parameter whether the term can
--- do without it, is shorter to write and walks the whole term once per
--- parameter.
+-- | Closing a declaration over its module parameters. For example, in
+-- @(A : 𝕌) (unit : A) (mul : A → A → A)@, the definition
+-- @square : A → A := λ x ⇒ mul x x@ needs @A@ and @mul@.
+-- 'discharge' abstracts both its type and its value over these two
+-- parameters in telescope order. 'checkDischarge' compares this list
+-- with an optional @over@ clause.
 module Language.MLTT.Telescope (
   module Control.Monad.Foil.Telescope,
   ParamTelescope,
@@ -57,8 +18,8 @@ module Language.MLTT.Telescope (
 ) where
 
 import qualified Control.Monad.Foil           as Foil
+import           Control.Monad.Foil.Restriction (restrictToAll, supportOf)
 import           Control.Monad.Foil.Telescope
-import           Control.Monad.Free.Foil      (supportOf, unsinkAST)
 import           Data.List                    (intercalate, sort)
 import           Data.Maybe                   (fromMaybe)
 import           Language.MLTT.Impl.Generated
@@ -99,71 +60,36 @@ discharge
   -> Term' a l                -- ^ Its value, likewise.
   -> Either [Raw.VarIdent] (Discharged a n)
 discharge loc scope fresh declared ty value
-  | not (null missing) = Left missing
+  | Just keep <- declared, omitted@(_ : _) <- missing keep = Left omitted
   | otherwise =
-      Foil.withThinnedNameBinderList keep fresh $
-        \(thinned :: Foil.NameBinderList n m) ->
-          let scopeM = Foil.extendScopePattern thinned scope
-           in case (unsinkAST scopeM ty, unsinkAST scopeM value,
-                    traverse (\p -> (,) (paramLabel p) <$> unsinkAST scopeM (paramType p)) kept) of
-                (Just tyM, Just valueM, Just paramsM) ->
-                  snd <$> build scope thinned paramsM tyM valueM
-                -- Unreachable: 'keep' contains the support and is closed, which
-                -- is what 'missing' being empty says.
-                _ -> Left needs
+      case withThinned scope fresh (fromMaybe needed declared) build of
+        Left (MissingDependencies _ xs) -> Left (labels xs)
+        Right result -> either (Left . labels) Right result
   where
-    params = telescopeParams (Foil.patternOf fresh)
-
-    -- Every retained parameter contributes its type to the result.
     roots = supportOf ty <> supportOf value <> fromMaybe Foil.emptyNameSet declared
     needed = selected (closeSelection fresh roots)
 
-    keep = fromMaybe needed declared
-    kept = [p | p <- params, Foil.nameSetMember (paramName p) keep]
-
-    -- A parameter the declaration needs and the set does not have. Testing this
-    -- up front is what leaves 'build' with nothing to report: every restriction
-    -- it performs is then into a scope that has what the term needs.
-    missing =
+    params = telescopeParams (Foil.patternOf fresh)
+    labels xs = [paramLabel p | p <- params, Foil.nameSetMember (paramName p) xs]
+    missing keep =
       [ paramLabel p
       | p <- params
       , Foil.nameSetMember (paramName p) needed
       , not (Foil.nameSetMember (paramName p) keep)
       ]
 
-    -- Every parameter the declaration needs, whether or not it is being kept.
-    needs = [paramLabel p | p <- params, Foil.nameSetMember (paramName p) needed]
+    build :: Foil.DExt m l => Foil.FreshPattern (ParamTelescope a) n m
+          -> Foil.Scope m -> Either (Foil.NameSet l) (Discharged a n)
+    build kept smaller =
+      abstract (Foil.patternOf kept) <$> restrictToAll smaller ty <*> restrictToAll smaller value
 
-    -- Rebuild the abstractions along the thinned chain. Everything has already
-    -- been restricted into the thinned scope @m@, so each step only has to take
-    -- the parameter type one scope further out, and the evidence for that is
-    -- the remaining chain. Return its evidence with the result to avoid
-    -- traversing every suffix separately.
-    build
-      :: forall m0 m. (Foil.Distinct m0, Foil.Distinct m)
-      => Foil.Scope m0
-      -> Foil.NameBinderList m0 m
-      -> [(Raw.VarIdent, Term' a m)]
-      -> Term' a m
-      -> Term' a m
-      -> Either [Raw.VarIdent] (Foil.ExtEvidence m0 m, Discharged a m0)
-    build scope' binders paramsM tyM valueM = case (binders, paramsM) of
-      (Foil.NameBinderListEmpty, _) -> Right (Foil.Ext, Discharged tyM valueM [])
-      (Foil.NameBinderListCons binder rest, (name, paramTyM) : ps) ->
-        case Foil.classifyBinder scope' binder of
-          Foil.Shadows _ -> Left needs
-          Foil.Fresh b -> Foil.withFreshExt b $ do
-            result <- build (Foil.extendScope binder scope') rest ps tyM valueM
-            case result of
-              (Foil.Ext, inner) -> case unsinkAST scope' paramTyM of
-                Nothing -> Left needs
-                Just paramTy -> Right (Foil.Ext, Discharged
-                  { dischargedType  = Pi loc paramTy (PatternVar loc binder) (dischargedType inner)
-                  , dischargedValue = Lam loc (PatternVar loc binder) (dischargedValue inner)
-                  , dischargedOver  = name : dischargedOver inner
-                  })
-      -- Unreachable: the chain and the parameters were filtered by one set.
-      (Foil.NameBinderListCons _ _, []) -> Left needs
+    -- Each parameter type already belongs to the prefix before its binder.
+    abstract :: ParamTelescope a i m -> Term' a m -> Term' a m -> Discharged a i
+    abstract TelescopeEmpty t v = Discharged t v []
+    abstract (TelescopeCons name domain binder rest) t v =
+      let Discharged t' v' names = abstract rest t v
+          pat = PatternVar loc binder
+      in Discharged (Pi loc domain pat t') (Lam loc pat v') (name : names)
 
 -- | Check a declared @over@ clause against the parameters actually kept.
 --
