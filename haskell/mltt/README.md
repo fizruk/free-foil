@@ -142,6 +142,26 @@ That distinction is the reason narrowing belongs above free foil rather than
 inside it, and `Language.MLTT.Resolve` is where it lives: nothing in that
 module mentions a scope, a `Foil.Name`, or the kind `S`.
 
+### Checking independent source modules
+
+Suppose `a` and `b` both import a module checked in `env`, and `c`
+imports both of them. With `Language.MLTT.Link` imported as `Link`,
+we can check the three resolved modules in two waves.
+
+```haskell
+Link.withBase env $ \base -> do
+  left  <- Link.checkUnit base (StripeIndex 1) a
+  right <- Link.checkUnit base (StripeIndex 2) b
+  linked <- Link.linkUnits left right
+  Link.withUnit linked $ \env' -> Link.withBase env' $ \next ->
+    Link.unitResults <$> Link.checkUnit next (StripeIndex 3) c
+```
+
+Here stripes 1–3 are free in `env`. We can run the first two checks on
+separate threads. Both workers must receive the same `base`. Opening
+`env` twice would give incompatible units. The linker also rejects
+overlapping stripes and duplicate module names.
+
 ## Module parameters, and the `over` clause
 
 A module may take parameters. Every declaration is checked with them in scope,
@@ -337,6 +357,7 @@ compute id 𝟙 tt
 | `Language.MLTT.Resolve` | Name resolution: paths, name tables, `open`, and the free identifiers of a raw term. Deliberately free of any dependency on the foil. |
 | `Language.MLTT.Telescope` | The labelled telescope, a foil pattern with a label and a payload per binder; module parameters as an instance of it, discharge over the fields a declaration uses, and the check of an `over` clause against that set. |
 | `Language.MLTT.Impl` | The interpreter: build order, modules, declarations, the growing top-level scope, and printing. |
+| `Language.MLTT.Link` | Checking and linking independent source modules over a shared environment. |
 
 Two things are worth reading for the design rather than for the type theory.
 

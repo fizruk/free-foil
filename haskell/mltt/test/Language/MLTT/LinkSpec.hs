@@ -10,9 +10,9 @@
 module Language.MLTT.LinkSpec (spec) where
 
 import           Control.Monad.Foil.Registry (StripeIndex (..))
-import           Control.Concurrent           (forkIO, newEmptyMVar, putMVar,
+import           Control.Concurrent           (forkFinally, forkIO, newEmptyMVar, putMVar,
                                                takeMVar)
-import           Control.Exception            (evaluate)
+import           Control.Exception            (evaluate, throwIO)
 import qualified Control.Monad.Foil           as Foil
 import qualified Control.Monad.Foil.Blocks    as Blocks
 import           Data.Either                  (isLeft)
@@ -21,6 +21,7 @@ import           Data.Maybe                   (isJust, isNothing)
 import           Test.Hspec
 
 import           Language.MLTT.Impl
+import qualified Language.MLTT.Link           as Link
 import           Language.MLTT.Impl.Generated (SourceText,
                                                parseProgram, sourceLines)
 import qualified Language.MLTT.Syntax.Abs     as Raw
@@ -97,6 +98,56 @@ linkedRun swapped =
 
 spec :: Spec
 spec = do
+  describe "source workers over a shared base" $ do
+    it "checks both branches concurrently and uses either merge order in the next wave" $
+      Link.withBase emptyEnv $ \start -> do
+        Right parent <- pure (Link.checkUnit start (StripeIndex 0) mI)
+        Link.withUnit parent $ \env -> Link.withBase env $ \base -> do
+          let submit i m = do
+                inbox <- newEmptyMVar
+                _ <- forkFinally (evaluate (Link.checkUnit base (StripeIndex i) m)) (putMVar inbox)
+                pure (takeMVar inbox >>= either throwIO pure)
+          waitA <- submit 1 mA
+          waitB <- submit 2 mB
+          Right a <- waitA
+          Right b <- waitB
+          let run x y = do
+                unit <- Link.linkUnits x y
+                Link.withUnit unit $ \linked -> Link.withBase linked $ \next -> do
+                  client <- Link.checkUnit next (StripeIndex 3) mC
+                  pure (Map.keys (Link.unitResults unit), Link.unitResults client)
+              expected = Right (["A", "B"], Map.singleton "C" [EnteredModule "C", Computed "tt"])
+          run a b `shouldBe` expected
+          run b a `shouldBe` expected
+
+    it "distinguishes duplicate modules from overlapping reservations" $
+      Link.withBase emptyEnv $ \base -> do
+        Right first <- pure (Link.checkUnit base (StripeIndex 0) mI)
+        Right again <- pure (Link.checkUnit base (StripeIndex 1) mI)
+        Right other <- pure (Link.checkUnit base (StripeIndex 0) mX)
+        (() <$ Link.linkUnits first again) `shouldBe` Left (Link.DuplicateModule "I")
+        (() <$ Link.linkUnits first other) `shouldBe` Left Link.OverlappingStripes
+
+    it "checks imports, existing modules and occupied stripes before admission" $
+      Link.withBase emptyEnv $ \start -> do
+        (() <$ Link.checkUnit start (StripeIndex 1) mA) `shouldBe` Left (Link.MissingImport "I")
+        Right parent <- pure (Link.checkUnit start (StripeIndex 0) mI)
+        Link.withUnit parent $ \env -> Link.withBase env $ \base -> do
+          (() <$ Link.checkUnit base (StripeIndex 1) mI) `shouldBe` Left (Link.DuplicateModule "I")
+          case Link.checkUnit base (StripeIndex 0) mA of
+            Left (Link.OccupiedStripe _) -> pure ()
+            _ -> expectationFailure "expected an occupied stripe"
+
+    it "rejects an invalid stripe or an ill-typed declaration" $
+      Link.withBase emptyEnv $ \base -> do
+        case Link.checkUnit base (StripeIndex (-1)) mI of
+          Left (Link.InvalidStripe _) -> pure ()
+          _ -> expectationFailure "expected an invalid stripe"
+        let bad = oneModule (sourceLines ["module Bad", "def y : 𝟙 → 𝟙 := tt"])
+        case Link.checkUnit base (StripeIndex 0) bad of
+          Left (Link.CheckFailed results) -> succeeded results `shouldBe` False
+          _ -> expectationFailure "admitted a failed check"
+
   describe "separate checking and linking" $ do
     it "matches the sequential interpreter" $
       linkedRun False `shouldBe` Right (interpretModules [mI, mA, mB, mC])
