@@ -8,8 +8,10 @@ module Language.MLTT.ReplImportSpec (spec) where
 
 import           Control.Monad.Foil.Registry (StripeIndex (..))
 import qualified Control.Monad.Foil           as Foil
+import           Control.Exception            (bracket_)
 import           Data.List                    (isInfixOf)
-import           System.Directory             (getTemporaryDirectory,
+import           System.Directory             (copyFile, createDirectory,
+                                               getTemporaryDirectory, removeFile,
                                                removePathForcibly)
 import           System.FilePath              ((</>))
 import           Test.Hspec
@@ -37,6 +39,11 @@ bareSession = beginRepl (stripeRange (StripeIndex 9)) emptyEnv
 
 failures :: [CommandResult] -> [ErrorMessage]
 failures results = [msg | Failed msg <- results]
+
+withCache :: FilePath -> (FilePath -> IO ()) -> IO ()
+withCache label test = do
+  dir <- (</> ("mltt-repl-" <> label)) <$> getTemporaryDirectory
+  bracket_ (createDirectory dir) (removePathForcibly dir) (test dir)
 
 spec :: Spec
 spec = describe "importing into a session" $ do
@@ -75,3 +82,36 @@ spec = describe "importing into a session" $ do
     _ <- buildModules Sequential (Just dir) (modsOf [srcP'])
     (_, r) <- replImport (Just dir) (Raw.VarIdent "Q") bareSession
     concat (failures r) `shouldSatisfy` ("stale" `isInfixOf`)
+
+  it "checks a new import against P in the session after P changes on disk" $
+    withCache "replaced" $ \dir -> do
+      let cache = Just dir
+          q = sourceLines ["module Q", "import P", "def q : 𝟙 → 𝟙 := base"]
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      (live, rs) <- replImport cache "P" bareSession
+      rs `shouldBe` [LoadedModule "P", Imported "P"]
+      built <- buildModules Sequential cache (modsOf [srcP', q])
+      fmap succeeded built `shouldBe` Right True
+      (live', result) <- replImport cache "Q" live
+      result `shouldBe` [Failed "stale artifact for Q: import P has changed since then"]
+      snd (replStep "compute base" live') `shouldBe` [Computed "tt"]
+      failures (snd (replStep "compute q" live')) `shouldSatisfy` (not . null)
+
+  it "can use a built dependency after its artifact is removed" $
+    withCache "removed" $ \dir -> do
+      let cache = Just dir
+      _ <- buildModules Sequential cache (modsOf [srcP, srcQ])
+      removeFile (dir </> "P.mltta")
+      result <- buildModulesWith Linked Nothing (modsOf [srcP]) $ \_ env _ -> do
+        let live = beginRepl (stripeRange (StripeIndex 9)) env
+        (live', rs) <- replImport cache "Q" live
+        pure (rs, snd (replStep "compute q" live'))
+      result `shouldBe` Right ([LoadedModule "Q", Imported "Q"], [Computed "tt"])
+
+  it "rejects a cache file for another module" $
+    withCache "misnamed" $ \dir -> do
+      let cache = Just dir
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      copyFile (dir </> "P.mltta") (dir </> "Q.mltta")
+      (_, rs) <- replImport cache "Q" bareSession
+      rs `shouldBe` [Failed "expected an artifact for Q, found P"]
