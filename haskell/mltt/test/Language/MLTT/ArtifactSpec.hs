@@ -151,6 +151,18 @@ spec = do
               Left err -> err `shouldContain` "stale"
               Right _  -> expectationFailure "a stale artifact was accepted"
 
+    it "refuses an occupied destination even when the stripe has spare names" $ do
+      let range = stripeRange (StripeIndex 0)
+      withCheckedModule (checkModule range emptyEnv mP) $ \_ env _ ->
+        case loadArtifact (hashesOf ["P"]) range env (art "Q") of
+          Left err -> err `shouldContain` "occupied"
+          Right _  -> expectationFailure "loaded Q in P's stripe"
+
+    it "refuses a destination too small for the declarations" $
+      case loadArtifact Map.empty (Foil.NameRange (-1) (-2)) emptyEnv (art "P") of
+        Left err -> err `shouldContain` "too small"
+        Right _  -> expectationFailure "loaded P in an empty range"
+
     it "loads at a moved stripe: the relocation case" $
       case loadArtifact Map.empty (stripeRange (StripeIndex 7)) emptyEnv (art "P") of
         Left err  -> expectationFailure err
