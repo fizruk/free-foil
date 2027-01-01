@@ -8,7 +8,8 @@ module Control.Monad.Foil.RestrictionSpec (spec) where
 import           Control.Monad                    (forM_)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Restriction
-import           Control.Monad.Foil.Telescope    (Telescope (..))
+import           Control.Monad.Foil.Telescope    (Telescope (..), closeAndThin,
+                                                  openThinned, telescopePayloads)
 import           Control.Monad.Free.Foil         (AST (..), ScopedAST (..), unsinkAST)
 import           Data.Maybe                      (isNothing)
 import           Control.Monad.Free.Foil.Example (ExprF)
@@ -113,6 +114,25 @@ spec = do
             nameSetToList (supportUnderWith payloadSupport tele body)
               `shouldBe` [sink (nameOf a), nameOf b]
           _ -> expectationFailure "expected the identity"
+
+  it "drops a cached reference when thinning removes its binder" $
+    withFresh emptyScope $ \a ->
+      withFresh (extendScope a emptyScope) $ \x -> do
+        let plain = Memo (Uses []) Nothing
+            cached = Memo (Uses []) (Just (Uses [nameOf a]))
+            tele = TelescopeCons () plain a (TelescopeCons () cached x TelescopeEmpty)
+            root = nameSetSingleton (nameOf x)
+        case checkFreshPattern emptyScope tele of
+          Nothing -> expectationFailure "both binders are fresh"
+          Just fresh -> do
+            case closeAndThin emptyScope fresh root of
+              Left _ -> expectationFailure "only the cache needs a"
+              Right saved -> openThinned saved $ \kept _ ->
+                telescopePayloads (patternOf kept) `shouldBe` [plain]
+            case closeAndThin emptyScope fresh (nameSetInsert (sink (nameOf a)) root) of
+              Left _ -> expectationFailure "the complete telescope fits"
+              Right saved -> openThinned saved $ \kept _ ->
+                sink1 (telescopePayloads (patternOf kept)) `shouldBe` telescopePayloads tele
 
   it "finds support inside a shadowing binder without distinctness" $
     withFresh emptyScope $ \a ->
