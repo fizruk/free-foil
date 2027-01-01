@@ -155,6 +155,31 @@ spec = describe "importing into a session" $ do
       ds `shouldBe` [Defined "x" []]
       snd (replStep "compute x" s2) `shouldBe` [Computed "tt"]
 
+  it "keeps the previous binding and imports when the session fills up" $
+    withCache "full" $ \dir -> do
+      let cache = Just dir
+          live = beginRepl (Foil.NameRange (-2) (-1)) emptyEnv
+          (s1, first) = replStep "def x : 𝟙 := tt" live
+      first `shouldBe` [Defined "x" []]
+      _ <- buildModules Sequential cache (modsOf [srcP])
+      (s2, rs) <- replImport cache "P" s1
+      rs `shouldBe` [LoadedModule "P", Imported "P"]
+      let (s3, lastSlot) = replStep "def y : 𝟙 := base" s2
+          (s4, full) = replStep "def x : 𝟙 → 𝟙 := λ z ⇒ z" s3
+      lastSlot `shouldBe` [Defined "y" []]
+      full `shouldBe` [Failed "cannot define x: exhausted name range [-2..-1]"]
+      snd (replStep "compute x" s4) `shouldBe` [Computed "tt"]
+      snd (replStep "compute y" s4) `shouldBe` [Computed "tt"]
+      snd (replStep "compute base" s4) `shouldBe` [Computed "tt"]
+
+  it "continues checking a module after a declaration exhausts its range" $ do
+    let src = sourceLines ["module M", "def x : 𝟙 := tt", "def y : 𝟙 := x", "compute x"]
+    case modsOf [src] of
+      [m] -> resultsOf (checkModule (Foil.NameRange (-1) (-1)) emptyEnv m)
+        `shouldBe` [ EnteredModule "M", Defined "x" []
+                   , Failed "cannot define y: exhausted name range [-1..-1]", Computed "tt" ]
+      _ -> expectationFailure "expected one module"
+
   it "loads a client whose original stripe now holds an interactive definition" $
     withCache "interactive" $ \dir -> do
       let cache = Just dir
