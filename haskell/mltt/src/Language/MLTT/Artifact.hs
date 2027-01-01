@@ -346,10 +346,12 @@ loadArtifact hashes range env artifact = do
     go relocation block envN (d : ds) = do
       ty    <- loadTerm relocation (adType d)
       value <- loadTerm relocation (adValue d)
-      Blocks.withFreshInBlock block (ctxScope (envCtx envN)) $ \binder block' ->
-        let ctx' = extend (envCtx envN) binder ty (Just value)
-            envN' = extendEnv ctx' binder (adSpelling d) (adVisibility d) envN
-         in go relocation block' envN' ds
+      either (Left . located . allocationError (adSpelling d)) id $
+        Blocks.withFreshInBlock block (ctxScope (envCtx envN)) $ \fresh block' ->
+          let binder = Foil.binderOf fresh
+              ctx' = extend (envCtx envN) binder ty (Just value)
+              envN' = extendEnv ctx' binder (adSpelling d) (adVisibility d) envN
+           in go relocation block' envN' ds
 
     -- The stored term is the checked (hence desugared) one. On the fast
     -- path it is used exactly as decoded, the phantom index being taken to
