@@ -2316,18 +2316,9 @@ supportUnderWith support =
   foldrPattern (\x rest -> support x <> rest) unsinkNameSet
 {-# INLINE supportUnderWith #-}
 
--- | 'supportUnderWith' using 'payloadSupport' for the fields.
---
--- @since 0.7.0
-supportUnder
-  :: (CoSinkable p, PayloadSupport (Payload p))
-  => p n l -> NameSet l -> NameSet n
-supportUnder = supportUnderWith payloadSupport
-{-# INLINE supportUnder #-}
-
 -- | The identifiers used by all fields, collected in the final scope.
 -- This loses the position of each occurrence. For the names free in
--- the pattern use @supportUnder p emptyNameSet@ instead.
+-- the stored pattern use @supportUnderWith payloadSupport p emptyNameSet@.
 --
 -- @since 0.7.0
 payloadsSupport

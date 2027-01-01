@@ -193,3 +193,4 @@ module Control.Monad.Foil (
 ) where
 
 import           Control.Monad.Foil.Internal
+import           Control.Monad.Foil.Restriction (supportUnder)

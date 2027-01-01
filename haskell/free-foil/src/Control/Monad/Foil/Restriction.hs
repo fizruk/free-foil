@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds            #-}
+{-# LANGUAGE EmptyCase            #-}
 {-# LANGUAGE FlexibleContexts     #-}
 {-# LANGUAGE FlexibleInstances    #-}
 {-# LANGUAGE KindSignatures       #-}
@@ -18,6 +19,7 @@ module Control.Monad.Foil.Restriction
   ( Restrictable (..)
   , restrictTo
   , restrictToAll
+  , supportUnder
   , grestrictOne
   , grestrictAll
   , gsupportOf
@@ -31,9 +33,10 @@ import Data.Kind (Type)
 import Generics.Kind
 
 import Control.Monad.Foil.Internal
-  ( DExt, Name (UnsafeName), NameSet (UnsafeNameSet), S, Scope (UnsafeScope)
+  ( CoSinkable (Payload), DExt, Name (UnsafeName), NameSet (UnsafeNameSet)
+  , NoPayload, S, Scope (UnsafeScope)
   , emptyNameSet, nameId, nameSetInsert, nameSetMember, nameSetSingleton
-  , nameSetToList, scopeToNameSet, sink
+  , nameSetToList, scopeToNameSet, sink, supportUnderWith
   )
 
 -- | A choice of visible names from scope @l@, represented in scope @n@.
@@ -134,6 +137,25 @@ restrictTo s = restrictOne (active s)
 -- @since 0.7.0
 restrictToAll :: (Restrictable e, DExt n l) => Scope n -> e l -> Either (NameSet l) (e n)
 restrictToAll s = restrictAll (active s)
+
+-- | The names needed by the body and the retained fields of a pattern.
+-- For example, in @λ(x : a). x@ with a disposable cache mentioning @b@
+-- on the type, only @a@ is required. Restrict each field before reusing
+-- it in a smaller scope. To keep the fields unchanged, use
+-- @supportUnderWith payloadSupport@ instead.
+--
+-- @since 0.7.0
+supportUnder
+  :: (CoSinkable p, Restrictable (Payload p))
+  => p n l -> NameSet l -> NameSet n
+supportUnder = supportUnderWith supportOf
+{-# INLINE supportUnder #-}
+
+-- | Patterns without fields require only the support of the body.
+--
+-- @since 0.7.0
+instance Restrictable NoPayload where
+  restrictOne _ payload = case payload of {}
 
 -- | @since 0.7.0
 instance Restrictable Name where

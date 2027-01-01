@@ -99,6 +99,21 @@ spec = do
             Right _ -> expectationFailure "the stored field still mentions b"
           isNothing (unsinkAST small term) `shouldBe` True
 
+  it "omits disposable fields under a binder that shadows the retained name" $
+    withFresh emptyScope $ \a ->
+      withFresh (extendScope a emptyScope) $ \b ->
+        case sink ident of
+          ScopedAST x (Var v) -> do
+            let ty = Memo (Uses [sink (nameOf a)]) (Just (Uses [nameOf b]))
+                tele = TelescopeCons () ty x TelescopeEmpty
+                body = nameSetSingleton v
+            nameId (nameOf x) `shouldBe` nameId (nameOf a)
+            nameSetToList (supportUnder x body) `shouldBe` []
+            nameSetToList (supportUnder tele body) `shouldBe` [sink (nameOf a)]
+            nameSetToList (supportUnderWith payloadSupport tele body)
+              `shouldBe` [sink (nameOf a), nameOf b]
+          _ -> expectationFailure "expected the identity"
+
   it "finds support inside a shadowing binder without distinctness" $
     withFresh emptyScope $ \a ->
       case sink ident of
