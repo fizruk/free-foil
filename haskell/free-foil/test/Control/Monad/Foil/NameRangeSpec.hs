@@ -11,6 +11,7 @@
 -- assumes (against a 'Data.Set' model).
 module Control.Monad.Foil.NameRangeSpec (spec) where
 
+import           Control.Exception           (evaluate)
 import           Data.IntSet                 (IntSet)
 import qualified Data.IntSet                 as IntSet
 import           Data.List                   (sort)
@@ -21,6 +22,7 @@ import           Test.Hspec.QuickCheck       (prop)
 import           Test.QuickCheck
 
 import qualified Control.Monad.Foil          as Foil
+import           Control.Monad.Foil.Registry
 import           Control.Monad.Foil.Internal (NameRange (..), rawFreshName,
                                               rawFreshNameIn)
 
@@ -48,6 +50,19 @@ genNameRange = do
 
 spec :: Spec
 spec = do
+  describe "stripe bounds" $ do
+    let limit = maxBound `div` 4 + 1
+        below = stripeRange (stripesBelowZero (StripeSize 4)) . StripeIndex
+    it "allows the last complete stripe below zero" $
+      below (limit - 1) `shouldBe` NameRange minBound (minBound + 3)
+    it "does not wrap into the positive region" $
+      evaluate (below limit) `shouldThrow` anyErrorCall
+    it "does not wrap a second time and reuse stripe zero" $
+      evaluate (below (2 * limit)) `shouldThrow` anyErrorCall
+    it "does not wrap past maxBound" $
+      evaluate (stripeRange (stripesAbove maxBound (StripeSize 2)) (StripeIndex 0))
+        `shouldThrow` anyErrorCall
+
   describe "rawFreshNameIn" $ do
     prop "allocates inside the range and fresh in the whole scope" $
       forAll genNameRange $ \range@(NameRange lo hi) ->
