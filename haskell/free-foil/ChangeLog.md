@@ -31,6 +31,7 @@ Breaking changes:
 
 Fixes:
 
+- `regionsAbove` now rejects non-positive run counts and widths, negative indices, and overflow. Use `checkedFirstRegionAbove` and `checkedNextRegion` to handle these errors explicitly.
 - `stripesBelowZero` and `stripesAbove` now reject invalid sizes, negative indices, and overflow. Previously, a large index could reuse stripe zero. Use `checkedStripeBelowZero` or `checkedStripeAbove` to get an `Either StripeError NameRange` instead of an exception.
 - `assertExt` now evaluates every binder in the pattern. Previously, `assertExt (undefined :: NameBinder n VoidS)` allowed a name to escape into the empty scope. Pass a defined chain of binders. The payloads may remain lazy.
 - `alphaEquiv` follows outer binders when comparing types in nested telescopes. It used to reject a consistent renaming of `λ(A₀ : U). λ(x₂ : A₀). x₂` to `λ(A₁ : U). λ(x₂ : A₁). x₂`. It could also accept different types if the names in them had the same integer.
