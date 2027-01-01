@@ -5,7 +5,7 @@
 -- | Link independently checked units over one common environment.
 -- Two environments with the same scope can disagree on a definition.
 -- Open the environment once with 'withBase' and pass the resulting
--- 'Base' to every worker in the same wave.
+-- t'Base' to every worker in the same wave.
 --
 -- The builder and merge operation are trusted. A language that certifies
 -- its own admission rules should hide both types behind private newtype
