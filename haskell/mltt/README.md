@@ -115,6 +115,12 @@ Data.Nat` may declare `namespace Peano`, and importers then write
 `Peano.zero`. The module name orders the build; the namespace qualifies the
 name.
 
+Within a module, each fully qualified name can be defined only once.
+For example, after `def x` in `namespace N`, a second `private def N.x`
+at the top level is a duplicate. Different namespaces may each define
+`x`. A local definition may shadow a name brought in by `import` or `open`.
+The REPL allows redefinition and earlier terms keep their original bindings.
+
 **The point of the layer is that visibility is a property of a name table and
 of nothing else.** A top-level definition is an ordinary `Foil.Name` whose
 entry in a `NameMap` says what it unfolds to. Making a declaration `private`
