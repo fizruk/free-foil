@@ -2870,6 +2870,17 @@ data NameRange = NameRange
   , nameRangeHi :: !RawName  -- ^ The largest name of the reservation (inclusive).
   } deriving (Eq, Show)
 
+-- | How many names a range holds. Even the non-negative half of the
+-- name space has one more element than fits in an 'Int'. Since 0.7.0
+-- the result is an 'Integer'.
+--
+-- >>> nameRangeSize (NameRange 3 5)
+-- 3
+--
+-- @since 0.4.0
+nameRangeSize :: NameRange -> Integer
+nameRangeSize (NameRange lo hi) = max 0 (toInteger hi - toInteger lo + 1)
+
 -- | The range of all non-negative names.
 --
 -- On a scope without negative members, allocation within 'fullNameRange'

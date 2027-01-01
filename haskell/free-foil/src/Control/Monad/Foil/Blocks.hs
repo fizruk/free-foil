@@ -341,14 +341,13 @@ withExtendScopeRange
   -> Int          -- ^ How many names to allocate.
   -> (forall n. DExt c n => Scope n -> NameBinderList c n -> ExtWithin c n -> r)
   -> Maybe r
-withExtendScopeRange (UnsafeScope scope) range@(NameRange lo hi) k cont
+withExtendScopeRange (UnsafeScope scope) range@(NameRange lo _) k cont
   | k < 0                               = Nothing
   | Just _ <- firstOccupied scope range = Nothing
-  | toInteger k > rangeCapacity         = Nothing
+  | toInteger k > nameRangeSize range   = Nothing
   | otherwise =
       Just (unsafeExtendedWithin (UnsafeScope scope') binders (UnsafeExtWithin (normaliseRanges [range])) cont)
   where
-    rangeCapacity = max 0 (toInteger hi - toInteger lo + 1)
     scope'
       | k == 0    = scope
       | otherwise = IntSet.union scope (IntSet.fromRange (lo, lo + (k - 1)))

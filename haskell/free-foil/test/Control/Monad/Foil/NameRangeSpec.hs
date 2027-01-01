@@ -119,7 +119,7 @@ spec = do
 
   describe "nameRangeSize" $ do
     it "counts both endpoints of the entire name space" $
-      toInteger (nameRangeSize (NameRange minBound maxBound))
+      nameRangeSize (NameRange minBound maxBound)
         `shouldBe` 2 * (toInteger (maxBound :: Int) + 1)
     it "counts an inverted range as empty even at the extremes" $
       nameRangeSize (NameRange maxBound minBound) `shouldBe` 0

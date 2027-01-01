@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- `nameRangeSize` now returns an `Integer`. Previously, the range from `minBound` to `maxBound` counted as empty and passed artifact validation with zero declarations. Compare a list length using `nameRangeSize range == toInteger (length decls)`.
 - `withFreshInBlock` returns `Left (BlockExhausted range)` when allocation fails. On success it returns `Right` of the continuation's result. The continuation receives a `FreshBinder`. Use `binderOf` to recover the `NameBinder`.
 - `supportOf` is now a method of `Restrictable`. Existing imports from `Control.Monad.Free.Foil` still work. If you supply type arguments explicitly, replace `supportOf @binder @sig` with `supportOf @(AST binder sig)`.
 - Removed `assertDistinct`. In the scope of `a₀`, the stored binder in `λx₀. x₀` shadows `a₀`. Weakening a reference to `a₀` under it would capture that reference. Use `withScoped` to open the body, or `withOpenedBinder` to extend a substitution. To keep the original ids, use `classifyBinder` with `withFreshExt` or `checkFreshPattern` with `withFreshPatternExt`.

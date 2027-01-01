@@ -214,15 +214,6 @@ data StoredLayout = StoredLayout
   }
   deriving (Eq, Show, Generic, Binary)
 
--- | How many names a range holds.
---
--- >>> nameRangeSize (NameRange 3 5)
--- 3
---
--- @since 0.4.0
-nameRangeSize :: NameRange -> Int
-nameRangeSize (NameRange lo hi) = max 0 (hi - lo + 1)
-
 -- | Whether a raw name lies in a range.
 --
 -- @since 0.4.0
@@ -263,7 +254,7 @@ checkStoredLayout (StoredLayout constants locals) table declCount
       Left (OverlappingRegions constants locals)
   | (i : _) <- filter (nameRangeContains locals) (Map.keys table) =
       Left (SpellingForLocal i)
-  | nameRangeSize constants /= declCount =
+  | nameRangeSize constants /= toInteger declCount =
       Left (WrongDeclarationCount constants declCount)
   | otherwise = Right ()
 
