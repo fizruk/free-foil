@@ -179,9 +179,7 @@ newtype RenderedName = RenderedName { renderedName :: String }
 newtype RenderedTerm = RenderedTerm { renderedTerm :: String }
   deriving newtype (Eq, Show, IsString, NFData)
 
--- | The prose of a failure, whatever layer it came from: a 'ParseError', a
--- 'TypeError', or a 'LinkError'. By the time it reaches a result, it is only
--- shown.
+-- | A diagnostic ready to display, from parsing, checking, or linking.
 type ErrorMessage = String
 
 -- | Render a fully qualified name the way results show it.

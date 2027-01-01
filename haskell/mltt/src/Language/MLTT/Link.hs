@@ -37,9 +37,12 @@ type Result = Either LinkError
 type Results = Map Raw.VarIdent [CommandResult]
 data Payload n = Payload Results (Env n)
 
--- Keep these constructors private. The generic linker also lets clients
--- open a base with a different checker.
+-- | One opening of the environment at scope @c@. Pass the same value
+-- to every worker in the wave identified by @w@.
 newtype Base w c = Base (Link.Base w c (StripeIndex, Raw.Module) Result Payload)
+
+-- | One or more successfully checked modules from opening @w@. Only
+-- 'checkUnit' and 'linkUnits' can construct a unit.
 newtype Unit w c = Unit (Link.Unit w c Result Payload)
 
 -- | Start a wave over the modules already present in the environment.
