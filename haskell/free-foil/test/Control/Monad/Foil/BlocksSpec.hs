@@ -91,25 +91,49 @@ spec = do
       withExtendScopeRange Foil.emptyScope (NameRange 0 1) 3 (\_ _ _ -> ())
         `shouldBe` Nothing
 
-  describe "withFreshInBlock" $
-    it "allocates from the range, stepping the evidence in the same motion" $
-      withFreshInBlock (beginBlock (NameRange 7 9)) Foil.emptyScope $ \b1 block1 ->
-        withFreshInBlock block1 (Foil.extendScope b1 Foil.emptyScope) $ \b2 block2 -> do
-          Foil.nameId (Foil.nameOf b1) `shouldBe` 7
-          Foil.nameId (Foil.nameOf b2) `shouldBe` 8
-          extWithinRanges (blockExt block2) `shouldBe` [NameRange 7 9]
+  let allocated = either (expectationFailure . show) id
+  describe "withFreshInBlock" $ do
+    it "allocates twice in the same reservation" $ do
+      let range = NameRange 7 9
+      allocated $ withFreshInBlock (beginBlock range) Foil.emptyScope $ \x block -> do
+        let scope = Foil.extendScope (Foil.binderOf x) Foil.emptyScope
+        Foil.nameId (Foil.nameOf (Foil.binderOf x)) `shouldBe` 7
+        allocated $ withFreshInBlock block scope $ \y next -> do
+          Foil.nameId (Foil.nameOf (Foil.binderOf y)) `shouldBe` 8
+          extWithinRanges (blockExt next) `shouldBe` [range]
+    it "uses maxBound once" $ do
+      let range = NameRange maxBound maxBound
+          result = withFreshInBlock (beginBlock range) Foil.emptyScope $ \x block ->
+            withFreshInBlock block (Foil.extendScope (Foil.binderOf x) Foil.emptyScope) (\_ _ -> ())
+      result `shouldBe` Right (Left (BlockExhausted range))
+    it "skips the continuation for an empty range" $ do
+      let range = NameRange 1 0
+      withFreshInBlock (beginBlock range) Foil.emptyScope (\_ _ -> error "unexpected" :: ())
+        `shouldBe` Left (BlockExhausted range)
+    it "does not fill gaps below an occupied upper bound" $
+      Foil.withFreshIn (NameRange 3 3) Foil.emptyScope $ \x -> do
+        let scope = Foil.extendScope x Foil.emptyScope
+            range = NameRange 0 3
+        withFreshInBlock (beginBlock range) scope (\_ _ -> ())
+          `shouldBe` Left (BlockExhausted range)
 
   describe "afterImport" $ do
     let session = NameRange 0 3
         imported = NameRange 4 7
-    it "keeps the original allocation range after composing adjacent bounds" $
-      withFreshInBlock (beginBlock session) Foil.emptyScope $ \x block -> do
+    it "stops at the session bound even with unused names in an adjacent import" $
+      Foil.withFreshIn (NameRange 2 2) Foil.emptyScope $ \x -> do
         let scope = Foil.extendScope x Foil.emptyScope
-            result = withExtendScopeRange scope imported 1 $ \larger _ added -> do
-              resumed <- afterImport block added
-              let next = withFreshInBlock resumed larger $ \y _ -> Foil.nameId (Foil.nameOf y)
-              pure (blockRange resumed, extWithinRanges (blockExt resumed), next)
-        result `shouldBe` Just (Right (session, [NameRange 0 7], 1))
+        let importedScope = maybe (expectationFailure "import failed") id
+        importedScope $ withExtendScopeRange scope imported 1 $ \larger _ added -> do
+          Right resumed <- pure (afterImport (beginBlock session) added)
+          blockRange resumed `shouldBe` session
+          extWithinRanges (blockExt resumed) `shouldBe` [NameRange 0 7]
+          allocated $ withFreshInBlock resumed larger $ \y full -> do
+            let binder = Foil.binderOf y
+                final = Foil.extendScope binder larger
+            Foil.nameId (Foil.nameOf binder) `shouldBe` 3
+            withFreshInBlock full final (\_ _ -> ()) `shouldBe` Left (BlockExhausted session)
+            Foil.tryWithFreshIn imported final (Foil.nameId . Foil.nameOf) `shouldBe` Just 5
     it "rejects a conflict with unused space in an earlier import" $ do
       let extra = NameRange 6 6
           result = do

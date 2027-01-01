@@ -838,6 +838,11 @@ data DefinitionMode = ModuleBody | ReplInput
 duplicateDeclaration :: Raw.VarIdent -> ErrorMessage
 duplicateDeclaration name = "duplicate declaration of " <> prettyVarIdent name
 
+allocationError :: Raw.VarIdent -> Blocks.AllocationError -> ErrorMessage
+allocationError name (Blocks.BlockExhausted (Foil.NameRange lo hi)) =
+  "cannot define " <> prettyVarIdent name <> ": exhausted name range ["
+    <> show lo <> ".." <> show hi <> "]"
+
 withDeclsIn
   :: forall c n r. Foil.Distinct n
   => DefinitionMode -> ModuleEnv c n -> [Raw.Param] -> Path -> [Raw.Decl]
@@ -917,20 +922,18 @@ withDeclsIn mode me params path (decl : decls) cont = case decl of
                   case checkDischarge over over' of
                     Left err -> continue (Failed err)
                     Right () ->
-                      -- A top-level constant is an ordinary name in the
-                      -- growing scope. It is allocated from the module's
-                      -- block, which steps the linking evidence in the same
-                      -- motion, so nothing can escape the stripe.
-                      Blocks.withFreshInBlock (moduleBlock me) (ctxScope (envCtx env)) $ \binder block' ->
-                        let ctx' = extend (envCtx env) binder ty' (Just value')
-                            extended = extendEnv ctx' binder full visibility env
-                            env' = extended
-                              { envClosedOver = Map.insert full
-                                  (over', Foil.nameOf binder)
-                                  (envClosedOver extended) }
-                         in withDeclsIn mode (ModuleEnv block' env') params path decls $ \me'' rest ->
-                              cont me''
-                                (Defined (renderVarIdent full) (map renderVarIdent over') : rest)
+                      either (continue . Failed . allocationError full) id $
+                        Blocks.withFreshInBlock (moduleBlock me) (ctxScope (envCtx env)) $ \fresh block' ->
+                          let binder = Foil.binderOf fresh
+                              ctx' = extend (envCtx env) binder ty' (Just value')
+                              extended = extendEnv ctx' binder full visibility env
+                              env' = extended
+                                { envClosedOver = Map.insert full
+                                    (over', Foil.nameOf binder)
+                                    (envClosedOver extended) }
+                           in withDeclsIn mode (ModuleEnv block' env') params path decls $ \me'' rest ->
+                                cont me''
+                                  (Defined (renderVarIdent full) (map renderVarIdent over') : rest)
 
 -- * An interactive session
 
