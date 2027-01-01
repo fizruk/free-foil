@@ -54,6 +54,17 @@ spec = do
       run (inMonoid ["def neutral : 𝟙 → A := λ _ ⇒ unit"])
         `shouldSatisfy` (Defined "neutral" ["A", "unit"] `elem`)
 
+    it "keeps a type used only by later parameters and skips an unrelated one" $ do
+      let results = run (unlines
+            [ "module Apply (A : 𝕌) (unused : 𝟙) (f : A → 𝟙) (x : A)"
+            , "def result : 𝟙 := f x"
+            , "module Client"
+            , "import Apply"
+            , "compute result 𝟙 (λ y ⇒ y) tt" ])
+      failures results `shouldBe` []
+      results `shouldSatisfy` (Defined "result" ["A", "f", "x"] `elem`)
+      computed results `shouldBe` ["tt"]
+
   describe "the over clause" $ do
     it "accepts a clause that names exactly the parameters used" $
       failures (run (inMonoid ["def square over (A, mul) : A → A := λ x ⇒ mul x x"]))
