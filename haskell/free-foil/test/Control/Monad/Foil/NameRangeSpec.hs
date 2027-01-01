@@ -23,6 +23,7 @@ import           Test.Hspec.QuickCheck       (prop)
 import           Test.QuickCheck
 
 import qualified Control.Monad.Foil          as Foil
+import           Control.Monad.Free.Foil.Artifact (nameRangeSize)
 import           Control.Monad.Foil.Registry
 import           Control.Monad.Foil.Internal (NameRange (..), rawFreshName,
                                               rawFreshNameIn)
@@ -115,6 +116,13 @@ spec = do
           `shouldBe` Left (InvalidRegionWidth (RegionWidth n))
         checkedNextRegion (RegionWidth n) (NameRange 0 maxBound)
           `shouldBe` Left (InvalidRegionWidth (RegionWidth n))
+
+  describe "nameRangeSize" $ do
+    it "counts both endpoints of the entire name space" $
+      toInteger (nameRangeSize (NameRange minBound maxBound))
+        `shouldBe` 2 * (toInteger (maxBound :: Int) + 1)
+    it "counts an inverted range as empty even at the extremes" $
+      nameRangeSize (NameRange maxBound minBound) `shouldBe` 0
 
   describe "rawFreshNameIn" $ do
     prop "allocates inside the range and fresh in the whole scope" $
