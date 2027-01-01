@@ -198,19 +198,16 @@ It is spelled `over` and not `uses` on purpose. rzk has a `uses` clause, and it
 is a different thing: mandatory, and listing the implicit assumptions of a
 definition rather than the parameters of its module.
 
-**Discharge is where the demo needs scope restriction rather than extension.**
-Checking happens in the scope the parameters extend the module's scope to, and
-the result has to come back, because the module's scope is where its exports
-live and where the next module starts. `Language.MLTT.Telescope` takes the
-support of the type and of the value, once each, and closes that set under the
-parameter types: keeping `(x : A)` puts `A` into it, and one pass from the
-inside out settles that, since a parameter's type mentions only the parameters
-before it. `withParams` checks each binder against its prefix and passes
-the resulting `FreshPattern` to `discharge`. This lets `withThinnedNameBinderList`
-cut the chain of binders down to the closed set in one step. We use `unsinkAST`
-to restrict the body and the retained parameter types to the smaller scope,
-then rebuild the abstractions along the thinned chain. The number of traversals
-of the body is independent of the number of parameters.
+To discharge a declaration, `closeSelection` starts with the free names of
+its type and value and follows dependencies through the parameter types.
+For example, keeping `(unit : A)` also requires `A`. The parameter block
+passed to `withThinned` is fresh, so the selected parameters keep their
+original names and order.
+
+`withThinned` restricts each retained type to the prefix before its binder.
+We restrict the declaration's type and value to the resulting scope and
+build the Π- and λ-abstractions together. The number of traversals of the
+body is independent of the number of parameters.
 
 ## Named telescopes and `include`
 
