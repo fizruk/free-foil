@@ -82,6 +82,14 @@ spec = do
       checkedStripeBelowZero (StripeSize 4) (StripeIndex (-1))
         `shouldBe` Left (InvalidStripeIndex (StripeIndex (-1)))
 
+  describe "local region bounds" $ do
+    let locals = regionsAbove maxBound (RegionsPerUnit 1) (RegionWidth 1)
+    it "does not wrap the first region of a later unit into negative names" $
+      evaluate (firstRegionOf locals (StripeIndex 1)) `shouldThrow` anyErrorCall
+    it "does not wrap the next declaration past maxBound" $
+      evaluate (nextRegion locals (firstRegionOf locals (StripeIndex 0)))
+        `shouldThrow` anyErrorCall
+
   describe "rawFreshNameIn" $ do
     prop "allocates inside the range and fresh in the whole scope" $
       forAll genNameRange $ \range@(NameRange lo hi) ->
