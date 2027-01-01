@@ -63,6 +63,25 @@ spec = do
       evaluate (stripeRange (stripesAbove maxBound (StripeSize 2)) (StripeIndex 0))
         `shouldThrow` anyErrorCall
 
+    it "reports the attempted endpoints even after a full wrap" $ do
+      let i = 2 * limit
+          hi = negate (toInteger i * 4) - 1
+      checkedStripeBelowZero (StripeSize 4) (StripeIndex i)
+        `shouldBe` Left (StripeOutOfBounds (hi - 3) hi)
+      let top = toInteger (maxBound :: Int)
+      checkedStripeAbove maxBound (StripeSize 2) (StripeIndex 0)
+        `shouldBe` Left (StripeOutOfBounds top (top + 1))
+    it "allows a large offset when both endpoints fit" $
+      checkedStripeAbove minBound (StripeSize 2) (StripeIndex maxBound)
+        `shouldBe` Right (NameRange (maxBound - 1) maxBound)
+    it "rejects non-positive widths and negative indices" $ do
+      checkedStripeAbove 0 (StripeSize 0) (StripeIndex 0)
+        `shouldBe` Left (InvalidStripeSize (StripeSize 0))
+      checkedStripeBelowZero (StripeSize (-1)) (StripeIndex 0)
+        `shouldBe` Left (InvalidStripeSize (StripeSize (-1)))
+      checkedStripeBelowZero (StripeSize 4) (StripeIndex (-1))
+        `shouldBe` Left (InvalidStripeIndex (StripeIndex (-1)))
+
   describe "rawFreshNameIn" $ do
     prop "allocates inside the range and fresh in the whole scope" $
       forAll genNameRange $ \range@(NameRange lo hi) ->

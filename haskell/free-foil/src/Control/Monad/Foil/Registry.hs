@@ -26,6 +26,9 @@ module Control.Monad.Foil.Registry (
   -- * Layouts
   StripeSize (..),
   StripeLayout (..),
+  StripeError (..),
+  checkedStripeBelowZero,
+  checkedStripeAbove,
   stripesBelowZero,
   stripesAbove,
   -- * Local-region layouts
@@ -71,14 +74,49 @@ newtype StripeSize = StripeSize Int
 -- from some base, or interleave with other reservations is a policy of the
 -- client, and everything in "Control.Monad.Foil.Blocks" works from the
 -- resulting 'NameRange's alone. A layout should give disjoint ranges to
--- distinct indices. Nothing checks this here, but
--- 'Control.Monad.Foil.Blocks.withDisjointUnion' refuses the overlap at the
--- point where it would do harm.
+-- distinct indices. Custom layouts must check their own arithmetic.
+-- 'Control.Monad.Foil.Blocks.withDisjointUnion' rejects overlapping ranges.
 --
 -- @since 0.4.0
 newtype StripeLayout = StripeLayout
   { stripeRange :: StripeIndex -> NameRange
   }
+
+-- | An invalid request or endpoints outside the range of 'RawName'.
+--
+-- @since 0.7.0
+data StripeError
+  = InvalidStripeSize StripeSize
+  | InvalidStripeIndex StripeIndex
+  | StripeOutOfBounds Integer Integer
+  deriving (Eq, Show)
+
+-- | Compute a stripe below zero. Check both endpoints before converting
+-- to 'RawName', since even a wrapped range can be entirely negative.
+--
+-- @since 0.7.0
+checkedStripeBelowZero :: StripeSize -> StripeIndex -> Either StripeError NameRange
+checkedStripeBelowZero = checkedStripe (\size i -> negate ((i + 1) * size))
+
+-- | Compute a stripe starting at @base + i * size@. Only the endpoints
+-- have to fit in 'RawName'. The offset can be larger.
+--
+-- @since 0.7.0
+checkedStripeAbove :: RawName -> StripeSize -> StripeIndex -> Either StripeError NameRange
+checkedStripeAbove base = checkedStripe (\size i -> toInteger base + i * size)
+
+checkedStripe
+  :: (Integer -> Integer -> Integer)
+  -> StripeSize -> StripeIndex -> Either StripeError NameRange
+checkedStripe start width@(StripeSize size) index@(StripeIndex i)
+  | size <= 0 = Left (InvalidStripeSize width)
+  | i < 0 = Left (InvalidStripeIndex index)
+  | lo < toInteger (minBound :: RawName) || hi > toInteger (maxBound :: RawName) =
+      Left (StripeOutOfBounds lo hi)
+  | otherwise = Right (NameRange (fromInteger lo) (fromInteger hi))
+  where
+    lo = start (toInteger size) (toInteger i)
+    hi = lo + toInteger size - 1
 
 -- | Stripe @i@ is the @i@-th run of @size@ names below zero, counting
 -- downwards, so stripe 0 is @[-size .. -1]@. Within a stripe, allocation
@@ -86,7 +124,8 @@ newtype StripeLayout = StripeLayout
 -- is ascending name order.
 --
 -- This layout leaves the whole non-negative range free for a client's local
--- names.
+-- names. Invalid sizes, negative indices and overflow raise an error.
+-- Use 'checkedStripeBelowZero' to handle these failures.
 --
 -- >>> stripeRange (stripesBelowZero (StripeSize 100)) (StripeIndex 0)
 -- NameRange {nameRangeLo = -100, nameRangeHi = -1}
@@ -95,12 +134,12 @@ newtype StripeLayout = StripeLayout
 --
 -- @since 0.4.0
 stripesBelowZero :: StripeSize -> StripeLayout
-stripesBelowZero (StripeSize size) = StripeLayout $ \(StripeIndex i) ->
-  let hi = negate (i * size) - 1
-   in NameRange (hi - size + 1) hi
+stripesBelowZero size = StripeLayout (either (error . show) id . checkedStripeBelowZero size)
 
 -- | Stripe @i@ is the @i@-th run of @size@ names at or above a base,
 -- counting upwards, so stripe 0 is @[base .. base + size - 1]@.
+-- Invalid sizes, negative indices and overflow raise an error.
+-- Use 'checkedStripeAbove' to handle these failures.
 --
 -- >>> stripeRange (stripesAbove 0 (StripeSize 100)) (StripeIndex 1)
 -- NameRange {nameRangeLo = 100, nameRangeHi = 199}
@@ -110,9 +149,7 @@ stripesAbove
   :: RawName     -- ^ The base: the low end of stripe 0.
   -> StripeSize
   -> StripeLayout
-stripesAbove base (StripeSize size) = StripeLayout $ \(StripeIndex i) ->
-  let lo = base + i * size
-   in NameRange lo (lo + size - 1)
+stripesAbove base size = StripeLayout (either (error . show) id . checkedStripeAbove base size)
 
 -- | Which stripe each unit's declarations live in, by the unit's name.
 --
