@@ -17,12 +17,9 @@
 -- the names of a block, and α-equivalence of blocks come from the pattern
 -- machinery, with the payloads compared through 'AlphaEquiv'.
 --
--- What this module does not fix is what a payload /is/. The payload type is a
--- parameter, and the operations that need to look inside one, such as the
--- support a dependency closure needs, take the looking function as an
--- argument. A client instantiates the labels and payloads to its own types.
--- To close a declaration over the fields it uses, apply 'closeOverTelescope'
--- and then 'withThinnedNameBinderList'.
+-- Use 'closeSelection' to find the declarations needed by a term and
+-- the names it needs from the starting scope. Each payload determines
+-- its own dependencies through 'supportOf'.
 module Control.Monad.Foil.Telescope
   ( Telescope (..)
   , withOpenedTelescope
@@ -32,10 +29,13 @@ module Control.Monad.Foil.Telescope
   , Param (..)
   , telescopeParams
   , telescopeBinders
+  , Selection (..)
+  , closeSelection
   , closeOverTelescope
   ) where
 
 import           Control.Monad.Foil.Internal
+import           Control.Monad.Foil.Restriction (Restrictable, supportOf)
 import           Data.Coerce                 (coerce)
 
 -- | A labelled telescope: a chain of binders, each carrying a label and a
@@ -267,11 +267,52 @@ telescopeBinders TelescopeEmpty = NameBinderListEmpty
 telescopeBinders (TelescopeCons _ _ binder rest) =
   NameBinderListCons binder $! telescopeBinders rest
 
+-- | The dependencies of a request in a particular telescope.
+-- Two telescopes with the same binders can have different payloads.
+--
+-- @since 0.7.0
+data Selection n l = Selection
+  { selected :: NameSet l  -- ^ Required declarations of the telescope.
+  , external :: NameSet n  -- ^ Required names from the starting scope.
+  }
+
+-- | Find the least selection containing the requested declarations and
+-- their dependencies. For example, in @(A : U) (x : A) (f : A → B)@ over
+-- @B@, requesting @f@ selects @A@ and @f@ and reports @B@ as external.
+-- Requesting only @B@ selects no declarations.
+--
+-- Start with 'checkFreshPattern' or take the fresh telescope from
+-- 'withOpenedTelescope'. Freshness ensures that a later binder cannot
+-- hide a dependency of an earlier declaration.
+--
+-- @since 0.7.0
+closeSelection
+  :: forall label e n l. (Distinct n, Restrictable e)
+  => FreshPattern (Telescope label e) n l -> NameSet l -> Selection n l
+closeSelection fresh roots = withFreshPatternExt fresh $
+  snd (go (patternOf fresh))
+  where
+    -- At each step the external names are exactly those still needed
+    -- from the prefix. Share the suffix inclusion as in telescopeParams.
+    go :: Distinct l => Telescope label e i l -> (ExtEvidence i l, Selection i l)
+    go TelescopeEmpty = (Ext, Selection emptyNameSet roots)
+    go (TelescopeCons _ ty b rest) =
+      case (assertExt b, go rest) of
+        (Ext, (Ext, Selection kept need))
+          | nameSetMember (nameOf b) need ->
+              (Ext, Selection (nameSetInsert (sink (nameOf b)) kept)
+                              (unsinkNameSet b need <> supportOf ty))
+          | otherwise -> (Ext, Selection kept (unsinkNameSet b need))
+
 -- | Close a set of parameters under the parameters their payloads need.
 --
 -- Keeping a parameter puts its payload into the result, so whatever that
 -- payload mentions has to be kept too. A payload mentions only the parameters
 -- before it, so working from the inside out settles it in one pass.
+--
+-- Supply parameters in declaration order from a fresh telescope.
+-- For a 'Restrictable' payload, 'closeSelection' takes the fresh telescope
+-- directly and separates the external names.
 --
 -- The support of a payload is the caller's to supply, since the library does
 -- not know what a payload is. For terms of the free foil it is
