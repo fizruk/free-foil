@@ -18,7 +18,7 @@
 -- We check the recorded ranges against each other. A local keeps its raw id,
 -- and a constant is resolved through a table of declaration keys on load.
 -- The client chooses the key type. A spelling works if it identifies one
--- declaration in the checked dependencies. See 'Ref' for another choice.
+-- declaration in the checked dependencies. See t'Ref' for another choice.
 --
 -- 'localsOf' and 'relocateConstants' require patterns without scoped payloads.
 -- For example, a telescope of module parameters can be discharged into
