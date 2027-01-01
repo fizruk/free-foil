@@ -37,6 +37,7 @@ Fixes:
 
 New:
 
+- `thin` keeps the requested declarations of a fresh telescope and checks each type in its retained prefix. Use `closeAndThin` to include dependencies, and `openThinned` to restrict several terms to the same scope.
 - `closeSelection` finds the declarations required by a set of names in a fresh telescope. It reports dependencies on the starting scope separately.
 - For records with independent fields, use `grestrictAll` to collect missing names across fields. Use `grestrictOne` to stop at the first missing name and `gsupportOf` to combine the supports of the fields.
 - `restrictTo` and `restrictToAll` report missing free names in an `AST` or `ScopedAST`, including names used only in annotations. Use `unsinkAST` if a `Maybe` result suffices.

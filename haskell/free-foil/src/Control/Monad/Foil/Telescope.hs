@@ -3,6 +3,7 @@
 {-# LANGUAGE GADTs               #-}
 {-# LANGUAGE InstanceSigs        #-}
 {-# LANGUAGE RankNTypes          #-}
+{-# LANGUAGE RoleAnnotations     #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies        #-}
 {-# OPTIONS_GHC -Wno-redundant-constraints #-}
@@ -19,7 +20,8 @@
 --
 -- Use 'closeSelection' to find the declarations needed by a term and
 -- the names it needs from the starting scope. Each payload determines
--- its own dependencies through 'supportOf'.
+-- its own dependencies through 'supportOf'. To keep the required
+-- declarations and restrict their payloads, use 'closeAndThin'.
 module Control.Monad.Foil.Telescope
   ( Telescope (..)
   , withOpenedTelescope
@@ -32,10 +34,16 @@ module Control.Monad.Foil.Telescope
   , Selection (..)
   , closeSelection
   , closeOverTelescope
+  , MissingDependencies (..)
+  , Thinned
+  , thin
+  , openThinned
+  , withThinned
+  , closeAndThin
   ) where
 
 import           Control.Monad.Foil.Internal
-import           Control.Monad.Foil.Restriction (Restrictable, supportOf)
+import           Control.Monad.Foil.Restriction (Restrictable, restrictToAll, supportOf)
 import           Data.Coerce                 (coerce)
 
 -- | A labelled telescope: a chain of binders, each carrying a label and a
@@ -329,3 +337,101 @@ closeOverTelescope supportOfPayload params wanted = foldr close wanted params
       | nameSetMember (paramName p) keep = keep <> supportOfPayload (paramType p)
       | otherwise                        = keep
 
+
+-- | The first retained declaration whose payload needs discarded names,
+-- together with all such names in that payload. Both are in the original
+-- final scope.
+--
+-- @since 0.7.0
+data MissingDependencies l = MissingDependencies (Name l) (NameSet l)
+
+-- | A fresh telescope over the original base, with its final scope
+-- included in the original final scope. As in Conor McBride's
+-- /Everybody's Got To Be Somewhere/ (§5), we package a value with
+-- its inclusion. The selection may keep unused declarations.
+--
+-- @since 0.7.0
+data Thinned label e n l where
+  Kept :: (DExt n m, DExt m l)
+       => FreshPattern (Telescope label e) n m -> Scope m -> Thinned label e n l
+type role Thinned nominal nominal nominal nominal
+
+-- | Keep exactly the requested declarations in their original order.
+-- The starting scope stays intact. Restrict each retained payload to
+-- the prefix before its binder.
+--
+-- In @(A : U) (x : A) (f : A → A)@, keeping just @f@ fails with
+-- @MissingDependencies f {A}@. Use 'closeAndThin' to include @A@.
+--
+-- @since 0.7.0
+thin
+  :: (Distinct n, Restrictable e)
+  => Scope n -> FreshPattern (Telescope label e) n l -> NameSet l
+  -> Either (MissingDependencies l) (Thinned label e n l)
+thin base fresh keep = withThinned base fresh keep Kept
+
+-- | Open the result once to restrict several terms to the same scope.
+--
+-- @since 0.7.0
+openThinned
+  :: Thinned label e n l
+  -> (forall m. (DExt n m, DExt m l)
+      => FreshPattern (Telescope label e) n m -> Scope m -> r)
+  -> r
+openThinned (Kept fresh scope) k = k fresh scope
+
+-- | Like 'thin' followed by 'openThinned', for immediate use.
+--
+-- @since 0.7.0
+withThinned
+  :: forall label e n l r. (Distinct n, Restrictable e)
+  => Scope n -> FreshPattern (Telescope label e) n l -> NameSet l
+  -> (forall m. (DExt n m, DExt m l)
+      => FreshPattern (Telescope label e) n m -> Scope m -> r)
+  -> Either (MissingDependencies l) r
+withThinned base fresh keep k = withFreshPatternExt fresh $
+  go base (patternOf fresh) $ \out -> k (UnsafeFreshPattern out)
+  where
+    -- j is the retained part of the original prefix i. Every suffix
+    -- of the fresh input is fresh for its own prefix.
+    go :: (Distinct j, DExt j i, DExt i l)
+       => Scope j -> Telescope label e i l
+       -> (forall m. (DExt j m, DExt m l) => Telescope label e j m -> Scope m -> r)
+       -> Either (MissingDependencies l) r
+    go small TelescopeEmpty done = Right (done TelescopeEmpty small)
+    go small (TelescopeCons label ty b rest) done =
+      let freshB = UnsafeFreshBinder b
+      in withFreshExt freshB $
+        withFreshPatternExt (UnsafeFreshPattern rest) $
+          let x = sink (nameOf b)
+          in if nameSetMember x keep
+             then case restrictToAll small ty of
+               Left missing -> Left (MissingDependencies x (sink missing))
+               Right ty' -> withRetainedBinder small freshB $ \b' ->
+                 go (extendScope b' small) rest $ \suffix ->
+                   done (TelescopeCons label ty' b' suffix)
+             else go small rest done
+
+-- The binder is fresh for i, hence also for its subset j. Thus
+-- withRefreshed preserves its id. Adding the same id to both prefixes
+-- preserves the inclusion j ⊆ i.
+withRetainedBinder
+  :: forall j i i' r. (Distinct j, DExt j i, DExt i i')
+  => Scope j -> FreshBinder i i'
+  -> (forall j'. (DExt j j', DExt j' i') => NameBinder j j' -> r)
+  -> r
+withRetainedBinder small b k =
+  withRefreshed small (nameOf (binderOf b)) $ \(b' :: NameBinder j j') ->
+    case unsafeExt :: ExtEvidence j' i' of
+      Ext -> k b'
+
+-- | Close the request under dependencies and keep the resulting
+-- declarations. For example, requesting @f@ in the example for 'thin'
+-- gives @(A : U) (f : A → A)@.
+--
+-- @since 0.7.0
+closeAndThin
+  :: (Distinct n, Restrictable e)
+  => Scope n -> FreshPattern (Telescope label e) n l -> NameSet l
+  -> Either (MissingDependencies l) (Thinned label e n l)
+closeAndThin base fresh roots = thin base fresh (selected (closeSelection fresh roots))
