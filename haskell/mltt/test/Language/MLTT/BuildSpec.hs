@@ -4,7 +4,10 @@
 -- cache with content-defined staleness.
 module Language.MLTT.BuildSpec (spec) where
 
-import           System.Directory             (getTemporaryDirectory,
+import           Control.Exception            (bracket_)
+import           Control.Monad                (forM_)
+import           System.Directory             (createDirectory,
+                                               getTemporaryDirectory,
                                                removePathForcibly)
 import           System.FilePath              ((</>))
 import           Test.Hspec
@@ -74,6 +77,23 @@ spec = do
       r3 <- buildModules Linked (Just dir) ms'
       fmap checkedNames r3 `shouldBe` Right ["Q", "R"]
       fmap loadedNames r3 `shouldBe` Right ["P", "S", "T", "U"]
+
+  describe "a private definition shadowing an export" $
+    forM_ [Sequential, Linked, Parallel] $ \mode ->
+      it ("imports the same binding after reloading P in " <> show mode) $ do
+        let p = oneModule (sourceLines
+                  [ "module P"
+                  , "def x : 𝟙 := tt"
+                  , "private def x : 𝟙 → 𝟙 := λ y ⇒ y" ])
+            q = oneModule (sourceLines ["module Q", "import P", "def q : 𝟙 := x"])
+        cold <- buildModules mode Nothing [p, q]
+        fmap succeeded cold `shouldBe` Right True
+        dir <- (</> ("mltt-export-spec-" <> show mode)) <$> getTemporaryDirectory
+        bracket_ (createDirectory dir) (removePathForcibly dir) $ do
+          initial <- buildModules mode (Just dir) [p]
+          fmap succeeded initial `shouldBe` Right True
+          warm <- buildModules mode (Just dir) [p, q]
+          warm `shouldBe` Right [LoadedModule "P", EnteredModule "Q", Defined "q" []]
 
   describe "a session over a build" $
     it "starts seeing nothing; imports bring built modules' exports in" $ do
