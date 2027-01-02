@@ -33,6 +33,7 @@ library
       Control.Monad.Foil.Example
       Control.Monad.Foil.Internal
       Control.Monad.Foil.Internal.ValidNameBinders
+      Control.Monad.Foil.Link
       Control.Monad.Foil.Regions
       Control.Monad.Foil.Registry
       Control.Monad.Foil.Relative
@@ -110,6 +111,7 @@ test-suite spec
       Control.Monad.Foil.ExampleLawsSpec
       Control.Monad.Foil.GeneratedPayloadSpec
       Control.Monad.Foil.LawsSpec
+      Control.Monad.Foil.LinkSpec
       Control.Monad.Foil.NameBinderListOfSpec
       Control.Monad.Foil.NameMapSpec
       Control.Monad.Foil.NameRangeSpec
