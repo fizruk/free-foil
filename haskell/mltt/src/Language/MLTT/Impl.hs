@@ -179,9 +179,7 @@ newtype RenderedName = RenderedName { renderedName :: String }
 newtype RenderedTerm = RenderedTerm { renderedTerm :: String }
   deriving newtype (Eq, Show, IsString, NFData)
 
--- | The prose of a failure, whatever layer it came from: a 'ParseError', a
--- 'TypeError', or a 'LinkError'. By the time it reaches a result, it is only
--- shown.
+-- | A diagnostic ready to display, from parsing, checking, or linking.
 type ErrorMessage = String
 
 -- | Render a fully qualified name the way results show it.
@@ -573,6 +571,11 @@ checkModuleAfter range (CheckedModule ext env results) m =
 
 -- | Link two units checked independently against the same environment: two
 -- modules, or two chains folded with 'checkModuleAfter'.
+--
+-- The caller must ensure both units extend the same environment and
+-- introduce distinct modules. The scope index alone cannot establish
+-- agreement on definitions. For independent source checks, use
+-- "Language.MLTT.Link" to share one opening between workers.
 --
 -- The two scopes share exactly the names of the common environment, the
 -- amalgamated part, identified rather than renamed apart, and extend it
