@@ -52,6 +52,7 @@ library
       Control.Monad.Free.Foil.Binary.TH
       Control.Monad.Free.Foil.Example
       Control.Monad.Free.Foil.Internal
+      Control.Monad.Free.Foil.Relocation
       Control.Monad.Free.Foil.TH
       Control.Monad.Free.Foil.TH.Convert
       Control.Monad.Free.Foil.TH.MkFreeFoil
@@ -134,6 +135,7 @@ test-suite spec
       Control.Monad.Free.Foil.LawsSpec
       Control.Monad.Free.Foil.NFDataSpec
       Control.Monad.Free.Foil.OpeningSpec
+      Control.Monad.Free.Foil.RelocationSpec
       Control.Monad.Free.Foil.SubstitutePayloadSpec
       Control.Monad.Free.Foil.SupportSpec
       Control.Monad.Free.Foil.TH.MkFreeFoilSpec

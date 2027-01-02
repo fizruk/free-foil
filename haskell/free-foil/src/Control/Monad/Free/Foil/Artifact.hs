@@ -95,6 +95,8 @@ data ArtifactError ident
       -- ^ The spelling table names something inside the locals region.
   | WrongDeclarationCount NameRange Int
       -- ^ The constants range does not hold one name per declaration.
+  | UnavailableDestination NameRange
+      -- ^ The proposed reservation is occupied or too small.
   | UnknownConstant ident
       -- ^ A spelling the loading world does not know.
   | ConstantAmongLocals ident RawName
@@ -113,6 +115,7 @@ prettyArtifactError prettyIdent = \case
   WrongDeclarationCount range count ->
     "the constants range holds " <> show (nameRangeSize range)
       <> " names for " <> show count <> " declarations"
+  UnavailableDestination _ -> "destination range is occupied or too small"
   UnknownConstant x -> "not in scope: " <> prettyIdent x
   ConstantAmongLocals x _ ->
     "constant " <> prettyIdent x <> " would land in the locals region"
