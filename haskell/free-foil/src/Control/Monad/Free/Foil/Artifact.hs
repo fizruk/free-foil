@@ -6,9 +6,8 @@
 {-# LANGUAGE GADTs               #-}
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE RankNTypes          #-}
-{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeOperators       #-}
--- The NoPayload constraint justifies copying the pattern by coercion.
+-- 'localsOf' cannot see binders inside scoped payloads.
 {-# OPTIONS_GHC -Wno-redundant-constraints #-}
 -- | Serialisation support for checked units: stored terms, spelling tables,
 -- name-range metadata, and relocation.
@@ -20,7 +19,7 @@
 -- The client chooses the key type. A spelling works if it identifies one
 -- declaration in the checked dependencies. See t'Ref' for another choice.
 --
--- 'localsOf' and 'relocateConstants' require patterns without scoped payloads.
+-- 'localsOf' requires patterns without scoped payloads.
 -- For example, a telescope of module parameters can be discharged into
 -- ordinary abstractions before storage, with each domain in the signature
 -- and only its binder in the pattern.
@@ -29,11 +28,8 @@
 -- to keep constants below zero and locals at or above, which is what the
 -- guarded successor allocator protects.
 --
--- What loading trusts, and what it checks, is the client's decision, and the
--- functions here supply the checkable facts. 'checkStoredLayout' judges the
--- recorded ranges and 'constantRelocation' judges the constants, both from
--- metadata alone, so no stored term is ever walked for checking. Only
--- 'relocateConstants' walks a term, and only when a constant actually moved.
+-- 'checkStoredLayout' checks metadata. See "Control.Monad.Free.Foil.Relocation"
+-- for allocating declarations and resolving references in order.
 module Control.Monad.Free.Foil.Artifact (
   -- * Errors
   ArtifactError (..),
@@ -53,23 +49,17 @@ module Control.Monad.Free.Foil.Artifact (
   nameRangeContains,
   nameRangesOverlap,
   checkStoredLayout,
-  -- * Relocation
-  constantRelocation,
-  relocateConstants,
 ) where
 
 import           Data.Binary                    (Binary, get)
 import qualified Data.Binary                    as Binary
 import           Data.Binary.Get                (runGetOrFail)
 import           Data.Bifoldable                (Bifoldable, bifoldMap)
-import           Data.Bifunctor                 (Bifunctor, bimap)
 import qualified Data.ByteString.Lazy           as BSL
-import qualified Data.IntMap                    as IntMap
 import qualified Data.IntSet                    as IntSet
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           GHC.Generics                   (Generic)
-import           Unsafe.Coerce                  (unsafeCoerce)
 
 import           Control.Monad.Foil.Internal
 import           Control.Monad.Free.Foil        (AST (..), ScopedAST (..),
@@ -141,9 +131,9 @@ newtype StoredTerm = StoredTerm { storedBytes :: BSL.ByteString }
 storeTerm :: Binary (AST binder sig n) => AST binder sig n -> StoredTerm
 storeTerm = StoredTerm . Binary.encode
 
--- | Decode a stored term's bytes: the instances alone, no meaning yet.
--- Meaning is given per unit, by 'constantRelocation' and
--- 'relocateConstants'.
+-- | Decode trusted bytes. The caller chooses the scope index. Use
+-- @relocateTerm@ from "Control.Monad.Free.Foil.Relocation" to check
+-- reference availability in a particular declaration prefix.
 --
 -- @since 0.4.0
 decodeStored
@@ -278,92 +268,3 @@ checkStoredLayout (StoredLayout constants locals) table declCount
   | nameRangeSize constants /= toInteger declCount =
       Left (WrongDeclarationCount constants declCount)
   | otherwise = Right ()
-
--- * Relocation
-
--- | What a unit's constants need in the loading world, judged once, from
--- the spelling table alone. 'Nothing' says every constant already has the
--- id its spelling means here, which is the fast path, on which no term is
--- walked at all. Otherwise the result is the renaming to apply. Its domain
--- is a scope of the unit's world, which no longer exists, so its index is
--- the caller's phantom.
---
--- The unit's own constants (table entries inside the recorded range) do
--- not consult the world: they are being loaded right now, in the same
--- order they were allocated, so their relocation is the affine shift
--- between the recorded range and the one this run assigned. Their new
--- names are thereby minted ahead of their allocation, which the caller's
--- trust covers. Resolve each imported constant by the key recorded by
--- 'termSpellings'. The loading world must include any hidden declarations
--- needed by checked code, even when no path exports them. A missing key
--- gives 'UnknownConstant'. Finally, no relocation target may land
--- among the locals, since verbatim locals rest on the two never meeting.
---
--- @since 0.4.0
-constantRelocation
-  :: Ord ident
-  => StoredLayout         -- ^ The unit's recorded layout.
-  -> NameRange            -- ^ The range this run assigned to the unit.
-  -> Map RawName ident    -- ^ Its spelling table.
-  -> Map ident (Name n')  -- ^ The name of each declaration here.
-  -> Either (ArtifactError ident) (Maybe (NameMap old (Name n')))
-constantRelocation (StoredLayout old locals) (NameRange newLo _) table globals = do
-  entries <- Map.foldrWithKey step (Right []) table
-  pure $
-    if any (\(i, name) -> nameId name /= i) entries
-      then Just (NameMap (IntMap.fromList entries))
-      else Nothing
-  where
-    NameRange oldLo _ = old
-    shift = newLo - oldLo
-    step i spelling acc = do
-      rest <- acc
-      name <-
-        if nameRangeContains old i
-          then Right (UnsafeName (i + shift))
-          else case Map.lookup spelling globals of
-            Nothing   -> Left (UnknownConstant spelling)
-            Just name -> Right name
-      if nameRangeContains locals (nameId name)
-        then Left (ConstantAmongLocals spelling (nameId name))
-        else pure ((i, name) : rest)
-
--- | Rename every constant reference through the map, moving the term from
--- the unit's world into the loading one. This is the restriction to
--- constants of a general renaming @'Name' n -> 'Name' n'@.
--- 'sinkabilityProof' embodies the general renaming, but its efficient
--- implementations degenerate the renaming to a coercion under binders,
--- which is sound only for inclusions, whereas this walk carries an arbitrary
--- map through.
---
--- A pattern must have no scoped payloads. For example, in @λ(x : A). x@
--- with @A@ stored in the pattern, copying the pattern would keep the old
--- id of @A@ even if that constant moved.
---
--- The invariant that lets the walk ignore the binders is the disjointness
--- the recorded layout certifies: every name in the map's domain is a
--- constant, and a binder binds locals, so no binder can shadow a name in
--- the domain and no local can be in it. Note that this covers imported
--- constants too, since 'checkStoredLayout' refuses a spelling for any name
--- among the locals. Thus the map never needs extending under a binder, and
--- locals and patterns cross by coercion. A constant outside the map (bytes
--- referencing something the spelling table does not cover) is re-minted
--- unchanged, trusted like everything else about the term. Note that a map
--- that is the identity on raw ids would make the whole walk a coercion,
--- which is why 'constantRelocation' reports it as no relocation at all.
---
--- @since 0.4.0
-relocateConstants
-  :: forall binder sig n n'. (Bifunctor sig, Payload binder ~ NoPayload)
-  => NameMap n (Name n') -> AST binder sig n -> AST binder sig n'
-relocateConstants (NameMap moved) = walk
-  where
-    walk :: forall o o'. AST binder sig o -> AST binder sig o'
-    walk = \case
-      Var x -> case IntMap.lookup (nameId x) moved of
-        Just new -> Var (UnsafeName (nameId new))
-        Nothing  -> Var (UnsafeName (nameId x))
-      Node sig -> Node (bimap walkScoped walk sig)
-
-    walkScoped :: forall o o'. ScopedAST binder sig o -> ScopedAST binder sig o'
-    walkScoped (ScopedAST pat body) = ScopedAST (unsafeCoerce pat) (walk body)

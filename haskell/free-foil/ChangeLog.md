@@ -6,6 +6,7 @@ This release lets substitution and the support of a term reach the payloads of p
 
 Breaking changes:
 
+- Removed `constantRelocation` and `relocateConstants`. Previously a client could obtain a `Name VoidS` for a declaration before allocating it. Use `plan` and `initial` in `Control.Monad.Free.Foil.Relocation`, apply `relocateTerm` to the type and body, then advance with `withNext`. The signature needs `Bitraversable` and the pattern needs `HasNameBinders`.
 - `nameRangeSize` now returns an `Integer`. Previously, the range from `minBound` to `maxBound` counted as empty and passed artifact validation with zero declarations. Compare a list length using `nameRangeSize range == toInteger (length decls)`.
 - `withFreshInBlock` returns `Left (BlockExhausted range)` when allocation fails. On success it returns `Right` of the continuation's result. The continuation receives a `FreshBinder`. Use `binderOf` to recover the `NameBinder`.
 - `supportOf` is now a method of `Restrictable`. Existing imports from `Control.Monad.Free.Foil` still work. If you supply type arguments explicitly, replace `supportOf @binder @sig` with `supportOf @(AST binder sig)`.
@@ -28,7 +29,7 @@ Breaking changes:
 - `substitute`, `substituteRefreshed`, `substitutePattern`, `refreshAST`, `alphaEquivRefreshed` and the `RelMonad Name (AST binder sig)` instance require `BindPayload (Payload binder) (AST binder sig)`. For a concrete binder without payloads it is solved by the instance for `NoPayload`, with nothing to write. Code that is generic in the binder carries the constraint, as it carries `CoSinkable binder`.
 - `supportOf`, `supportOfScopedAST`, `freeVarsOf`, `freeVarsOfScopedAST`, `unsinkAST`, the functions that restrict a term to its support, and `freeVarsOfAnnotated` require `PayloadSupport (Payload binder)`, solved in the same way.
 - The `Bifoldable` instance for `AnnSig ann sig` now requires `Foldable ann`. For example, derive `Foldable` for `newtype TypeOf t = TypeOf (Maybe t)`. Both `freeVarsOf` and `unsinkAST` now account for names used only in annotations. For cyclic annotations, compute support on an annotation-free term or use a terminating check specific to the annotation. The `ZipMatchK` instance of `ann` still determines whether annotations must match.
-- `relocateConstants` and `localsOf` require `Payload binder ~ NoPayload`. They copy patterns or collect their binders without visiting terms inside them. Keep such terms in the signature, as in the MLTT example.
+- `relocateTerm` and `localsOf` require `Payload binder ~ NoPayload`. They copy patterns or collect their binders without visiting terms inside them. Keep such terms in the signature, as in the MLTT example.
 
 Fixes:
 
@@ -44,7 +45,7 @@ New:
 - `relocateTerm` checks references against the current declaration prefix and tracks local binders under each abstraction. A missing table entry can no longer pass as an unchanged free name in this operation.
 - `Control.Monad.Free.Foil.Relocation` checks a reservation and resolves stored references in declaration order. Advance with `withNext` or introduce a mutually visible group with `withGroup`.
 - `Control.Monad.Foil.Link` lets workers share one opening of a base environment. Only units from that opening can be linked. Each language supplies the rules for checking inputs and merging results.
-- `Ref unit slot` in `Control.Monad.Free.Foil.Artifact` identifies a declaration by its checked unit and slot. Use it with `termSpellings` and `constantRelocation` when several declarations have the same display name.
+- `Ref unit slot` in `Control.Monad.Free.Foil.Artifact` identifies a declaration by its checked unit and slot. Use it with `termSpellings` and `plan` when several declarations have the same display name.
 - `afterImport` preserves the original allocation range of a block. It rejects imports that overlap the session or earlier imports, including unused parts of their reservations.
 - `reserveRanges` in `Control.Monad.Foil.Blocks` checks a batch against the current scope and outstanding reservations. Two requests for the same range conflict even before either unit allocates a name.
 - `thin` keeps the requested declarations of a fresh telescope and checks each type in its retained prefix. Use `closeAndThin` to include dependencies, and `openThinned` to restrict several terms to the same scope.
