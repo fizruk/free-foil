@@ -1,0 +1,839 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" type="text/css" href="style.css" /><script type="text/javascript" src="highlight.js"></script></head><body><pre><span class="hs-pragma">{-# LANGUAGE DataKinds            #-}</span><span>
+</span><span id="line-2"></span><span class="hs-pragma">{-# LANGUAGE EmptyCase            #-}</span><span>
+</span><span id="line-3"></span><span class="hs-pragma">{-# LANGUAGE FlexibleContexts     #-}</span><span>
+</span><span id="line-4"></span><span class="hs-pragma">{-# LANGUAGE FlexibleInstances    #-}</span><span>
+</span><span id="line-5"></span><span class="hs-pragma">{-# LANGUAGE KindSignatures       #-}</span><span>
+</span><span id="line-6"></span><span class="hs-pragma">{-# LANGUAGE MonoLocalBinds       #-}</span><span>
+</span><span id="line-7"></span><span class="hs-pragma">{-# LANGUAGE RankNTypes           #-}</span><span>
+</span><span id="line-8"></span><span class="hs-pragma">{-# LANGUAGE RoleAnnotations      #-}</span><span>
+</span><span id="line-9"></span><span class="hs-pragma">{-# LANGUAGE ScopedTypeVariables  #-}</span><span>
+</span><span id="line-10"></span><span class="hs-pragma">{-# LANGUAGE TypeApplications     #-}</span><span>
+</span><span id="line-11"></span><span class="hs-pragma">{-# LANGUAGE TypeOperators        #-}</span><span>
+</span><span id="line-12"></span><span>
+</span><span id="line-13"></span><span class="hs-comment">-- | Restrict a value to a smaller scope with 'restrictTo' or 'restrictToAll'.</span><span>
+</span><span id="line-14"></span><span class="hs-comment">-- For example, restricting @f x x@ to the scope of @f@ fails with @x@.</span><span>
+</span><span id="line-15"></span><span class="hs-comment">-- Restricting it to the empty scope reports either name or both, respectively.</span><span>
+</span><span id="line-16"></span><span class="hs-comment">--</span><span>
+</span><span id="line-17"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-18"></span><span class="hs-keyword">module</span><span> </span><span class="hs-identifier">Control.Monad.Foil.Restriction</span><span>
+</span><span id="line-19"></span><span>  </span><span class="hs-special">(</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier">Restrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="hs-glyph">..</span><span class="hs-special">)</span><span>
+</span><span id="line-20"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictTo"><span class="hs-identifier">restrictTo</span></a></span><span>
+</span><span id="line-21"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictToAll"><span class="hs-identifier">restrictToAll</span></a></span><span>
+</span><span id="line-22"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#supportUnder"><span class="hs-identifier">supportUnder</span></a></span><span>
+</span><span id="line-23"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#grestrictOne"><span class="hs-identifier">grestrictOne</span></a></span><span>
+</span><span id="line-24"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#grestrictAll"><span class="hs-identifier">grestrictAll</span></a></span><span>
+</span><span id="line-25"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#gsupportOf"><span class="hs-identifier">gsupportOf</span></a></span><span>
+</span><span id="line-26"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier">Target</span></a></span><span>
+</span><span id="line-27"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#project"><span class="hs-identifier">project</span></a></span><span>
+</span><span id="line-28"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#scopeOf"><span class="hs-identifier">scopeOf</span></a></span><span>
+</span><span id="line-29"></span><span>  </span><span class="hs-special">)</span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-30"></span><span>
+</span><span id="line-31"></span><span class="hs-keyword">import</span><span> </span><span class="hs-keyword">qualified</span><span> </span><span class="annot"><span class="hs-identifier">Data.IntSet</span></span><span> </span><span class="hs-keyword">as</span><span> </span><span class="annot"><span class="hs-identifier">IntSet</span></span><span>
+</span><span id="line-32"></span><span class="hs-keyword">import</span><span> </span><span class="annot"><span class="hs-identifier">Data.Kind</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">Type</span></span><span class="hs-special">)</span><span>
+</span><span id="line-33"></span><span class="hs-keyword">import</span><span> </span><span class="annot"><span class="hs-identifier">Generics.Kind</span></span><span>
+</span><span id="line-34"></span><span>
+</span><span id="line-35"></span><span class="hs-keyword">import</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html"><span class="hs-identifier">Control.Monad.Foil.Internal</span></a></span><span>
+</span><span id="line-36"></span><span>  </span><span class="hs-special">(</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#CoSinkable"><span class="hs-identifier">CoSinkable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Payload"><span class="hs-identifier">Payload</span></a></span><span class="hs-special">)</span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#DExt"><span class="hs-identifier">DExt</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier">Name</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeName"><span class="hs-identifier">UnsafeName</span></a></span><span class="hs-special">)</span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier">NameSet</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier">UnsafeNameSet</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-37"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NoPayload"><span class="hs-identifier">NoPayload</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#S"><span class="hs-identifier">S</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Scope"><span class="hs-identifier">Scope</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeScope"><span class="hs-identifier">UnsafeScope</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-38"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier">emptyNameSet</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#nameId"><span class="hs-identifier">nameId</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#nameSetInsert"><span class="hs-identifier">nameSetInsert</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#nameSetMember"><span class="hs-identifier">nameSetMember</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#nameSetSingleton"><span class="hs-identifier">nameSetSingleton</span></a></span><span>
+</span><span id="line-39"></span><span>  </span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#nameSetToList"><span class="hs-identifier">nameSetToList</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#scopeToNameSet"><span class="hs-identifier">scopeToNameSet</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#sink"><span class="hs-identifier">sink</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#supportUnderWith"><span class="hs-identifier">supportUnderWith</span></a></span><span>
+</span><span id="line-40"></span><span>  </span><span class="hs-special">)</span><span>
+</span><span id="line-41"></span><span>
+</span><span id="line-42"></span><span class="hs-comment">-- | A choice of visible names from scope @l@, represented in scope @n@.</span><span>
+</span><span id="line-43"></span><span class="hs-comment">-- Inside @&#955;x&#8320;. x&#8320;@ in the scope of @a&#8320;@, selecting id 0 selects @x&#8320;@.</span><span>
+</span><span id="line-44"></span><span class="hs-comment">-- A target gives no evidence that weakening an outer reference is safe.</span><span>
+</span><span id="line-45"></span><span class="hs-comment">--</span><span>
+</span><span id="line-46"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-47"></span><span class="hs-keyword">data</span><span> </span><span id="Target"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-var">Target</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679310217"><span class="annot"><a href="#local-6989586621679310217"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#S"><span class="hs-identifier hs-type">S</span></a></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679310216"><span class="annot"><a href="#local-6989586621679310216"><span class="hs-identifier hs-type">l</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span id="Target"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-var">Target</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310216"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-48"></span><span class="hs-keyword">type</span><span> </span><span class="hs-keyword">role</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><span class="hs-identifier">nominal</span></span><span> </span><span class="annot"><span class="hs-identifier">nominal</span></span><span>
+</span><span id="line-49"></span><span>
+</span><span id="line-50"></span><span class="hs-comment">-- | The scope in which to rebuild the value.</span><span>
+</span><span id="line-51"></span><span class="hs-comment">--</span><span>
+</span><span id="line-52"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-53"></span><span id="local-6989586621679310159"><span id="local-6989586621679310160"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#scopeOf"><span class="hs-identifier hs-type">scopeOf</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310159"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310160"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Scope"><span class="hs-identifier hs-type">Scope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310159"><span class="hs-identifier hs-type">n</span></a></span></span></span><span>
+</span><span id="line-54"></span><span id="scopeOf"><span class="annot"><span class="annottext">scopeOf :: forall (n :: S) (l :: S). Target n l -&gt; Scope n
+</span><a href="Control.Monad.Foil.Restriction.html#scopeOf"><span class="hs-identifier hs-var hs-var">scopeOf</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier hs-type">UnsafeNameSet</span></a></span><span> </span><span id="local-6989586621679310387"><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310387"><span class="hs-identifier hs-var">kept</span></a></span></span><span class="hs-special">)</span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">RawScope -&gt; Scope n
+forall (n :: S). RawScope -&gt; Scope n
+</span><a href="Control.Monad.Foil.Internal.html#UnsafeScope"><span class="hs-identifier hs-var">UnsafeScope</span></a></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310387"><span class="hs-identifier hs-var">kept</span></a></span><span>
+</span><span id="line-55"></span><span>
+</span><span id="line-56"></span><span class="hs-comment">-- | Keep the name if it is visible in the target. Otherwise return the</span><span>
+</span><span id="line-57"></span><span class="hs-comment">-- missing name in the source scope.</span><span>
+</span><span id="line-58"></span><span class="hs-comment">--</span><span>
+</span><span id="line-59"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-60"></span><span id="local-6989586621679310168"><span id="local-6989586621679310169"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#project"><span class="hs-identifier hs-type">project</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310168"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310169"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310169"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310169"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310168"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span></span><span>
+</span><span id="line-61"></span><span id="project"><span class="annot"><span class="annottext">project :: forall (n :: S) (l :: S).
+Target n l -&gt; Name l -&gt; Either (Name l) (Name n)
+</span><a href="Control.Monad.Foil.Restriction.html#project"><span class="hs-identifier hs-var hs-var">project</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span id="local-6989586621679310388"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310388"><span class="hs-identifier hs-var">kept</span></a></span></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679310389"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310389"><span class="hs-identifier hs-var">x</span></a></span></span><span>
+</span><span id="line-62"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; Bool
+forall (n :: S). Name n -&gt; NameSet n -&gt; Bool
+</span><a href="Control.Monad.Foil.Internal.html#nameSetMember"><span class="hs-identifier hs-var">nameSetMember</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310389"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310388"><span class="hs-identifier hs-var">kept</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Name n -&gt; Either (Name l) (Name n)
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">RawName -&gt; Name n
+forall (n :: S). RawName -&gt; Name n
+</span><a href="Control.Monad.Foil.Internal.html#UnsafeName"><span class="hs-identifier hs-var">UnsafeName</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Name l -&gt; RawName
+forall (l :: S). Name l -&gt; RawName
+</span><a href="Control.Monad.Foil.Internal.html#nameId"><span class="hs-identifier hs-var">nameId</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310389"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-63"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Bool
+</span><span class="hs-identifier hs-var">otherwise</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Either (Name l) (Name n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310389"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-64"></span><span>
+</span><span id="line-65"></span><span class="hs-comment">-- | Restriction succeeds exactly when the target contains every name</span><span>
+</span><span id="line-66"></span><span class="hs-comment">-- required by the retained representation. This set of names must be</span><span>
+</span><span id="line-67"></span><span class="hs-comment">-- independent of the target. Both methods must agree on</span><span>
+</span><span id="line-68"></span><span class="hs-comment">-- success and preserve the value up to the instance's documented changes.</span><span>
+</span><span id="line-69"></span><span class="hs-comment">-- For example, a disposable cache may be dropped if it mentions a missing</span><span>
+</span><span id="line-70"></span><span class="hs-comment">-- name. Its contents then contribute nothing to 'supportOf'.</span><span>
+</span><span id="line-71"></span><span class="hs-comment">--</span><span>
+</span><span id="line-72"></span><span class="hs-comment">-- Implement either method. For instance, a list of occurrences can stop</span><span>
+</span><span id="line-73"></span><span class="hs-comment">-- at the first missing name.</span><span>
+</span><span id="line-74"></span><span class="hs-comment">--</span><span>
+</span><span id="line-75"></span><span class="hs-comment">-- &gt; newtype Uses n = Uses [Name n]</span><span>
+</span><span id="line-76"></span><span class="hs-comment">-- &gt; instance Restrictable Uses where</span><span>
+</span><span id="line-77"></span><span class="hs-comment">-- &gt;   restrictOne t (Uses xs) = Uses &lt;$&gt; traverse (project t) xs</span><span>
+</span><span id="line-78"></span><span class="hs-comment">--</span><span>
+</span><span id="line-79"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-80"></span><span class="hs-keyword">class</span><span> </span><span id="Restrictable"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-var">Restrictable</span></a></span></span><span> </span><span id="local-6989586621679310181"><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-81"></span><span>  </span><span class="hs-comment">-- | Report any one of the missing names. The default chooses a member</span><span>
+</span><span id="line-82"></span><span>  </span><span class="hs-comment">-- of the failure set from 'restrictAll'.</span><span>
+</span><span id="line-83"></span><span>  </span><span class="hs-comment">--</span><span>
+</span><span id="line-84"></span><span>  </span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-85"></span><span>  </span><span id="restrictOne"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-type">restrictOne</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310179"><span id="local-6989586621679310180"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310179"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310180"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310180"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310180"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310179"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span></span><span>
+</span><span id="line-86"></span><span>  </span><span id="local-6989586621679310393"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var hs-var">restrictOne</span></a></span><span> </span><span id="local-6989586621679310397"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310397"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span id="local-6989586621679310398"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310398"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var">restrictAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310397"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310398"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-87"></span><span>    </span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span id="local-6989586621679310400"><span class="annot"><span class="annottext">e n
+</span><a href="#local-6989586621679310400"><span class="hs-identifier hs-var">y</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">e n -&gt; Either (Name l) (e n)
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="annot"><span class="annottext">e n
+</span><a href="#local-6989586621679310400"><span class="hs-identifier hs-var">y</span></a></span><span>
+</span><span id="line-88"></span><span>    </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310401"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310401"><span class="hs-identifier hs-var">missing</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; [Name l]
+forall (n :: S). NameSet n -&gt; [Name n]
+</span><a href="Control.Monad.Foil.Internal.html#nameSetToList"><span class="hs-identifier hs-var">nameSetToList</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310401"><span class="hs-identifier hs-var">missing</span></a></span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-89"></span><span>      </span><span id="local-6989586621679310402"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310402"><span class="hs-identifier hs-var">a</span></a></span></span><span> </span><span class="annot"><span class="hs-glyph hs-type">:</span></span><span> </span><span class="annot"><span class="annottext">[Name l]
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Either (Name l) (e n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310402"><span class="hs-identifier hs-var">a</span></a></span><span>
+</span><span id="line-90"></span><span>      </span><span class="hs-special">[</span><span class="hs-special">]</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">[Char] -&gt; Either (Name l) (e n)
+forall a. HasCallStack =&gt; [Char] -&gt; a
+</span><span class="hs-identifier hs-var">error</span></span><span> </span><span class="annot"><span class="annottext">[Char]
+</span><span class="hs-string">&quot;restrictAll reported an empty failure set&quot;</span></span></span><span>
+</span><span id="line-91"></span><span>
+</span><span id="line-92"></span><span>  </span><span class="hs-comment">-- | Report exactly the required names missing from the target.</span><span>
+</span><span id="line-93"></span><span>  </span><span class="hs-comment">-- With @k@ missing names the default calls 'restrictOne' @k + 1@ times,</span><span>
+</span><span id="line-94"></span><span>  </span><span class="hs-comment">-- adding one missing name to the target on each retry.</span><span>
+</span><span id="line-95"></span><span>  </span><span class="hs-comment">--</span><span>
+</span><span id="line-96"></span><span>  </span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-97"></span><span>  </span><span id="restrictAll"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-type">restrictAll</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310186"><span id="local-6989586621679310187"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310186"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310187"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310187"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310187"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310186"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span></span><span>
+</span><span id="line-98"></span><span>  </span><span id="local-6989586621679310404"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var hs-var">restrictAll</span></a></span><span> </span><span id="local-6989586621679310408"><span class="annot"><span class="annottext">t :: Target n l
+</span><a href="#local-6989586621679310408"><span class="hs-identifier hs-var">t</span></a></span></span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span id="local-6989586621679310409"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310409"><span class="hs-identifier hs-var">original</span></a></span></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679310410"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310410"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var">restrictOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310408"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310410"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-99"></span><span>    </span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span id="local-6989586621679310411"><span class="annot"><span class="annottext">e n
+</span><a href="#local-6989586621679310411"><span class="hs-identifier hs-var">y</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">e n -&gt; Either (NameSet l) (e n)
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="annot"><span class="annottext">e n
+</span><a href="#local-6989586621679310411"><span class="hs-identifier hs-var">y</span></a></span><span>
+</span><span id="line-100"></span><span>    </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310412"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310412"><span class="hs-identifier hs-var">a</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Either (NameSet l) (e n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; Name l -&gt; NameSet l
+</span><a href="#local-6989586621679310413"><span class="hs-identifier hs-var">retry</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310409"><span class="hs-identifier hs-var">original</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">emptyNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310412"><span class="hs-identifier hs-var">a</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-101"></span><span>    </span><span class="hs-keyword">where</span><span>
+</span><span id="line-102"></span><span>      </span><span id="local-6989586621679310413"><span class="annot"><span class="annottext">retry :: NameSet l -&gt; NameSet l -&gt; Name l -&gt; NameSet l
+</span><a href="#local-6989586621679310413"><span class="hs-identifier hs-var hs-var">retry</span></a></span></span><span> </span><span id="local-6989586621679310414"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310414"><span class="hs-identifier hs-var">kept</span></a></span></span><span> </span><span id="local-6989586621679310415"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310415"><span class="hs-identifier hs-var">missing</span></a></span></span><span> </span><span id="local-6989586621679310416"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310416"><span class="hs-identifier hs-var">a</span></a></span></span><span>
+</span><span id="line-103"></span><span>        </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; Bool
+forall (n :: S). Name n -&gt; NameSet n -&gt; Bool
+</span><a href="Control.Monad.Foil.Internal.html#nameSetMember"><span class="hs-identifier hs-var">nameSetMember</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310416"><span class="hs-identifier hs-var">a</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310414"><span class="hs-identifier hs-var">kept</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">[Char] -&gt; NameSet l
+forall a. HasCallStack =&gt; [Char] -&gt; a
+</span><span class="hs-identifier hs-var">error</span></span><span> </span><span class="annot"><span class="annottext">[Char]
+</span><span class="hs-string">&quot;restrictOne reported a retained name&quot;</span></span><span>
+</span><span id="line-104"></span><span>        </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Bool
+</span><span class="hs-identifier hs-var">otherwise</span></span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-105"></span><span>            </span><span class="hs-keyword">let</span><span> </span><span id="local-6989586621679310417"><span class="annot"><span class="annottext">kept' :: NameSet l
+</span><a href="#local-6989586621679310417"><span class="hs-identifier hs-var hs-var">kept'</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; NameSet l
+forall (n :: S). Name n -&gt; NameSet n -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#nameSetInsert"><span class="hs-identifier hs-var">nameSetInsert</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310416"><span class="hs-identifier hs-var">a</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310414"><span class="hs-identifier hs-var">kept</span></a></span><span>
+</span><span id="line-106"></span><span>                </span><span id="local-6989586621679310418"><span class="annot"><span class="annottext">missing' :: NameSet l
+</span><a href="#local-6989586621679310418"><span class="hs-identifier hs-var hs-var">missing'</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; NameSet l
+forall (n :: S). Name n -&gt; NameSet n -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#nameSetInsert"><span class="hs-identifier hs-var">nameSetInsert</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310416"><span class="hs-identifier hs-var">a</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310415"><span class="hs-identifier hs-var">missing</span></a></span><span>
+</span><span id="line-107"></span><span>            </span><span class="hs-keyword">in</span><span> </span><span class="annot"><span class="annottext">NameSet l
+-&gt; (forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l
+forall (l :: S) r.
+NameSet l -&gt; (forall (n :: S). Target n l -&gt; r) -&gt; r
+</span><a href="Control.Monad.Foil.Restriction.html#withSelected"><span class="hs-identifier hs-var">withSelected</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310417"><span class="hs-identifier hs-var">kept'</span></a></span><span> </span><span class="annot"><span class="annottext">((forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l)
+-&gt; (forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l
+forall a b. (a -&gt; b) -&gt; a -&gt; b
+</span><span class="hs-operator hs-var">$</span></span><span> </span><span class="hs-glyph">\</span><span id="local-6989586621679310421"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310421"><span class="hs-identifier hs-var">next</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var">restrictOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310421"><span class="hs-identifier hs-var">next</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310410"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-108"></span><span>              </span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span class="annot"><span class="annottext">e n
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310418"><span class="hs-identifier hs-var">missing'</span></a></span><span>
+</span><span id="line-109"></span><span>              </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310422"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310422"><span class="hs-identifier hs-var">b</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; Name l -&gt; NameSet l
+</span><a href="#local-6989586621679310413"><span class="hs-identifier hs-var">retry</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310417"><span class="hs-identifier hs-var">kept'</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310418"><span class="hs-identifier hs-var">missing'</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679310422"><span class="hs-identifier hs-var">b</span></a></span></span><span>
+</span><span id="line-110"></span><span>
+</span><span id="line-111"></span><span>  </span><span class="hs-comment">-- | Exactly the free names required by the retained representation.</span><span>
+</span><span id="line-112"></span><span>  </span><span class="hs-comment">-- The default asks which names are missing from the empty target.</span><span>
+</span><span id="line-113"></span><span>  </span><span class="hs-comment">-- This works even under a stored binder that shadows an outer name.</span><span>
+</span><span id="line-114"></span><span>  </span><span class="hs-comment">--</span><span>
+</span><span id="line-115"></span><span>  </span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-116"></span><span>  </span><span id="supportOf"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-type">supportOf</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310204"><span class="annot"><a href="#local-6989586621679310181"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310204"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310204"><span class="hs-identifier hs-type">l</span></a></span></span><span>
+</span><span id="line-117"></span><span>  </span><span id="local-6989586621679310423"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-var hs-var">supportOf</span></a></span><span> </span><span id="local-6989586621679310424"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310424"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l
+-&gt; (forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l
+forall (l :: S) r.
+NameSet l -&gt; (forall (n :: S). Target n l -&gt; r) -&gt; r
+</span><a href="Control.Monad.Foil.Restriction.html#withSelected"><span class="hs-identifier hs-var">withSelected</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">emptyNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">((forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l)
+-&gt; (forall {n :: S}. Target n l -&gt; NameSet l) -&gt; NameSet l
+forall a b. (a -&gt; b) -&gt; a -&gt; b
+</span><span class="hs-operator hs-var">$</span></span><span> </span><span class="hs-glyph">\</span><span id="local-6989586621679310426"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310426"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span>
+</span><span id="line-118"></span><span>    </span><span class="annot"><span class="annottext">(NameSet l -&gt; NameSet l)
+-&gt; (e n -&gt; NameSet l) -&gt; Either (NameSet l) (e n) -&gt; NameSet l
+forall a c b. (a -&gt; c) -&gt; (b -&gt; c) -&gt; Either a b -&gt; c
+</span><span class="hs-identifier hs-var">either</span></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l
+forall a. a -&gt; a
+</span><span class="hs-identifier hs-var">id</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; e n -&gt; NameSet l
+forall a b. a -&gt; b -&gt; a
+</span><span class="hs-identifier hs-var">const</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">emptyNameSet</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var">restrictAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310426"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310424"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span></span><span>
+</span><span id="line-119"></span><span>
+</span><span id="line-120"></span><span>  </span><span class="hs-pragma">{-# MINIMAL</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-pragma hs-type">restrictOne</span></a></span><span> </span><span class="hs-pragma">|</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-pragma hs-type">restrictAll</span></a></span><span> </span><span class="hs-pragma">#-}</span><span>
+</span><span id="line-121"></span><span>
+</span><span id="line-122"></span><span class="hs-comment">-- Each retry has its own scope index. Only the missing names can escape.</span><span>
+</span><span id="line-123"></span><span id="local-6989586621679310196"><span id="local-6989586621679310198"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#withSelected"><span class="hs-identifier hs-type">withSelected</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310196"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-special">(</span><span class="hs-keyword">forall</span><span> </span><span id="local-6989586621679310197"><span class="annot"><a href="#local-6989586621679310197"><span class="hs-identifier hs-type">n</span></a></span></span><span class="hs-operator">.</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310197"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310196"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310198"><span class="hs-identifier hs-type">r</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310198"><span class="hs-identifier hs-type">r</span></a></span></span></span><span>
+</span><span id="line-124"></span><span id="withSelected"><span class="annot"><span class="annottext">withSelected :: forall (l :: S) r.
+NameSet l -&gt; (forall (n :: S). Target n l -&gt; r) -&gt; r
+</span><a href="Control.Monad.Foil.Restriction.html#withSelected"><span class="hs-identifier hs-var hs-var">withSelected</span></a></span></span><span> </span><span id="local-6989586621679310430"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310430"><span class="hs-identifier hs-var">kept</span></a></span></span><span> </span><span id="local-6989586621679310431"><span class="annot"><span class="annottext">forall (n :: S). Target n l -&gt; r
+</span><a href="#local-6989586621679310431"><span class="hs-identifier hs-var">k</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Target Any l -&gt; r
+forall (n :: S). Target n l -&gt; r
+</span><a href="#local-6989586621679310431"><span class="hs-identifier hs-var">k</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; Target Any l
+forall (n :: S) (l :: S). NameSet l -&gt; Target n l
+</span><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-var">Target</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310430"><span class="hs-identifier hs-var">kept</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-125"></span><span>
+</span><span id="line-126"></span><span id="local-6989586621679310218"><span id="local-6989586621679310219"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#active"><span class="hs-identifier hs-type">active</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#DExt"><span class="hs-identifier hs-type">DExt</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310218"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310219"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Scope"><span class="hs-identifier hs-type">Scope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310218"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310218"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310219"><span class="hs-identifier hs-type">l</span></a></span></span></span><span>
+</span><span id="line-127"></span><span id="active"><span class="annot"><span class="annottext">active :: forall (n :: S) (l :: S). DExt n l =&gt; Scope n -&gt; Target n l
+</span><a href="Control.Monad.Foil.Restriction.html#active"><span class="hs-identifier hs-var hs-var">active</span></a></span></span><span> </span><span id="local-6989586621679310437"><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310437"><span class="hs-identifier hs-var">s</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Target n l
+forall (n :: S) (l :: S). NameSet l -&gt; Target n l
+</span><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-var">Target</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet n -&gt; NameSet l
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+(Sinkable e, DExt n l) =&gt;
+e n -&gt; e l
+</span><a href="Control.Monad.Foil.Internal.html#sink"><span class="hs-identifier hs-var">sink</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Scope n -&gt; NameSet n
+forall (n :: S). Scope n -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#scopeToNameSet"><span class="hs-identifier hs-var">scopeToNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310437"><span class="hs-identifier hs-var">s</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-128"></span><span>
+</span><span id="line-129"></span><span class="hs-comment">-- | Restrict to a smaller scope or report one missing name.</span><span>
+</span><span id="line-130"></span><span class="hs-comment">--</span><span>
+</span><span id="line-131"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-132"></span><span id="local-6989586621679310228"><span id="local-6989586621679310229"><span id="local-6989586621679310230"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictTo"><span class="hs-identifier hs-type">restrictTo</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310228"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#DExt"><span class="hs-identifier hs-type">DExt</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310229"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310230"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Scope"><span class="hs-identifier hs-type">Scope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310229"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310228"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310230"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310230"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310228"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310229"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span></span></span><span>
+</span><span id="line-133"></span><span id="restrictTo"><span class="annot"><span class="annottext">restrictTo :: forall (e :: S -&gt; *) (n :: S) (l :: S).
+(Restrictable e, DExt n l) =&gt;
+Scope n -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictTo"><span class="hs-identifier hs-var hs-var">restrictTo</span></a></span></span><span> </span><span id="local-6989586621679310442"><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310442"><span class="hs-identifier hs-var">s</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var">restrictOne</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Scope n -&gt; Target n l
+forall (n :: S) (l :: S). DExt n l =&gt; Scope n -&gt; Target n l
+</span><a href="Control.Monad.Foil.Restriction.html#active"><span class="hs-identifier hs-var">active</span></a></span><span> </span><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310442"><span class="hs-identifier hs-var">s</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-134"></span><span>
+</span><span id="line-135"></span><span class="hs-comment">-- | Restrict to a smaller scope or report all missing names.</span><span>
+</span><span id="line-136"></span><span class="hs-comment">--</span><span>
+</span><span id="line-137"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-138"></span><span id="local-6989586621679310234"><span id="local-6989586621679310235"><span id="local-6989586621679310236"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#restrictToAll"><span class="hs-identifier hs-type">restrictToAll</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310234"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#DExt"><span class="hs-identifier hs-type">DExt</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310235"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310236"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Scope"><span class="hs-identifier hs-type">Scope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310235"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310234"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310236"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310236"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310234"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310235"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span></span></span><span>
+</span><span id="line-139"></span><span id="restrictToAll"><span class="annot"><span class="annottext">restrictToAll :: forall (e :: S -&gt; *) (n :: S) (l :: S).
+(Restrictable e, DExt n l) =&gt;
+Scope n -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictToAll"><span class="hs-identifier hs-var hs-var">restrictToAll</span></a></span></span><span> </span><span id="local-6989586621679310447"><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310447"><span class="hs-identifier hs-var">s</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var">restrictAll</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Scope n -&gt; Target n l
+forall (n :: S) (l :: S). DExt n l =&gt; Scope n -&gt; Target n l
+</span><a href="Control.Monad.Foil.Restriction.html#active"><span class="hs-identifier hs-var">active</span></a></span><span> </span><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679310447"><span class="hs-identifier hs-var">s</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-140"></span><span>
+</span><span id="line-141"></span><span class="hs-comment">-- | The names needed by the body and the retained fields of a pattern.</span><span>
+</span><span id="line-142"></span><span class="hs-comment">-- For example, in @&#955;(x : a). x@ with a disposable cache mentioning @b@</span><span>
+</span><span id="line-143"></span><span class="hs-comment">-- on the type, only @a@ is required. Restrict each field before reusing</span><span>
+</span><span id="line-144"></span><span class="hs-comment">-- it in a smaller scope. To keep the fields unchanged, use</span><span>
+</span><span id="line-145"></span><span class="hs-comment">-- @supportUnderWith payloadSupport@ instead.</span><span>
+</span><span id="line-146"></span><span class="hs-comment">--</span><span>
+</span><span id="line-147"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-148"></span><span id="local-6989586621679310240"><span id="local-6989586621679310243"><span id="local-6989586621679310244"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#supportUnder"><span class="hs-identifier hs-type">supportUnder</span></a></span><span>
+</span><span id="line-149"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#CoSinkable"><span class="hs-identifier hs-type">CoSinkable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310240"><span class="hs-identifier hs-type">p</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Payload"><span class="hs-identifier hs-type">Payload</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310240"><span class="hs-identifier hs-type">p</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-150"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310240"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310243"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310244"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310244"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310243"><span class="hs-identifier hs-type">n</span></a></span></span></span></span><span>
+</span><span id="line-151"></span><span id="supportUnder"><span class="annot"><span class="annottext">supportUnder :: forall (p :: S -&gt; S -&gt; *) (n :: S) (l :: S).
+(CoSinkable p, Restrictable (Payload p)) =&gt;
+p n l -&gt; NameSet l -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Restriction.html#supportUnder"><span class="hs-identifier hs-var hs-var">supportUnder</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">(forall (i :: S). Payload p i -&gt; NameSet i)
+-&gt; p n l -&gt; NameSet l -&gt; NameSet n
+forall (p :: S -&gt; S -&gt; *) (n :: S) (l :: S).
+CoSinkable p =&gt;
+(forall (i :: S). Payload p i -&gt; NameSet i)
+-&gt; p n l -&gt; NameSet l -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#supportUnderWith"><span class="hs-identifier hs-var">supportUnderWith</span></a></span><span> </span><span class="annot"><span class="annottext">Payload p i -&gt; NameSet i
+forall (i :: S). Payload p i -&gt; NameSet i
+forall (e :: S -&gt; *) (l :: S). Restrictable e =&gt; e l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-var">supportOf</span></a></span><span>
+</span><span id="line-152"></span><span class="hs-pragma">{-# INLINE</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#supportUnder"><span class="hs-pragma hs-type">supportUnder</span></a></span><span> </span><span class="hs-pragma">#-}</span><span>
+</span><span id="line-153"></span><span>
+</span><span id="line-154"></span><span class="hs-comment">-- | Patterns without fields require only the support of the body.</span><span>
+</span><span id="line-155"></span><span class="hs-comment">--</span><span>
+</span><span id="line-156"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-157"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310454"><span id="local-6989586621679310458"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NoPayload"><span class="hs-identifier hs-type">NoPayload</span></a></span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-158"></span><span>  </span><span id="local-6989586621679310461"><span class="annot"><span class="annottext">restrictOne :: forall (n :: S) (l :: S).
+Target n l -&gt; NoPayload l -&gt; Either (Name l) (NoPayload n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">restrictOne</span></a></span></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><span class="hs-identifier">_</span></span><span> </span><span id="local-6989586621679310462"><span class="annot"><span class="annottext">NoPayload l
+</span><a href="#local-6989586621679310462"><span class="hs-identifier hs-var">payload</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">NoPayload l
+</span><a href="#local-6989586621679310462"><span class="hs-identifier hs-var">payload</span></a></span><span> </span><span class="hs-keyword">of</span><span> </span><span class="hs-special">{</span><span class="hs-special">}</span><span>
+</span><span id="line-159"></span><span>
+</span><span id="line-160"></span><span class="annot"><span class="hs-comment">-- | @since 0.7.0</span></span><span>
+</span><span id="line-161"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310465"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-162"></span><span>  </span><span id="local-6989586621679310469"><span class="annot"><span class="annottext">restrictOne :: forall (n :: S) (l :: S).
+Target n l -&gt; Name l -&gt; Either (Name l) (Name n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">restrictOne</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; Name l -&gt; Either (Name l) (Name n)
+forall (n :: S) (l :: S).
+Target n l -&gt; Name l -&gt; Either (Name l) (Name n)
+</span><a href="Control.Monad.Foil.Restriction.html#project"><span class="hs-identifier hs-var">project</span></a></span><span>
+</span><span id="line-163"></span><span>  </span><span id="local-6989586621679310470"><span class="annot"><span class="annottext">supportOf :: forall (l :: S). Name l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-var hs-var hs-var hs-var">supportOf</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l
+forall (l :: S). Name l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Internal.html#nameSetSingleton"><span class="hs-identifier hs-var">nameSetSingleton</span></a></span><span>
+</span><span id="line-164"></span><span>
+</span><span id="line-165"></span><span class="hs-comment">-- | A set requires all of its members. Report the difference from the</span><span>
+</span><span id="line-166"></span><span class="hs-comment">-- target in one step and keep the original set on success.</span><span>
+</span><span id="line-167"></span><span class="hs-comment">--</span><span>
+</span><span id="line-168"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-169"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310472"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-170"></span><span>  </span><span id="local-6989586621679310477"><span class="annot"><span class="annottext">restrictAll :: forall (n :: S) (l :: S).
+Target n l -&gt; NameSet l -&gt; Either (NameSet l) (NameSet n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">restrictAll</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier hs-type">UnsafeNameSet</span></a></span><span> </span><span id="local-6989586621679310478"><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310478"><span class="hs-identifier hs-var">kept</span></a></span></span><span class="hs-special">)</span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier hs-type">UnsafeNameSet</span></a></span><span> </span><span id="local-6989586621679310479"><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310479"><span class="hs-identifier hs-var">used</span></a></span></span><span class="hs-special">)</span><span>
+</span><span id="line-171"></span><span>    </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">RawScope -&gt; Bool
+</span><span class="hs-identifier hs-var">IntSet.null</span></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310481"><span class="hs-identifier hs-var">missing</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet n -&gt; Either (NameSet l) (NameSet n)
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">RawScope -&gt; NameSet n
+forall (n :: S). RawScope -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier hs-var">UnsafeNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310479"><span class="hs-identifier hs-var">used</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-172"></span><span>    </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Bool
+</span><span class="hs-identifier hs-var">otherwise</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Either (NameSet l) (NameSet n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">RawScope -&gt; NameSet l
+forall (n :: S). RawScope -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#UnsafeNameSet"><span class="hs-identifier hs-var">UnsafeNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310481"><span class="hs-identifier hs-var">missing</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-173"></span><span>    </span><span class="hs-keyword">where</span><span>
+</span><span id="line-174"></span><span>      </span><span id="local-6989586621679310481"><span class="annot"><span class="annottext">missing :: RawScope
+</span><a href="#local-6989586621679310481"><span class="hs-identifier hs-var hs-var">missing</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">RawScope -&gt; RawScope -&gt; RawScope
+</span><span class="hs-identifier hs-var">IntSet.difference</span></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310479"><span class="hs-identifier hs-var">used</span></a></span><span> </span><span class="annot"><span class="annottext">RawScope
+</span><a href="#local-6989586621679310478"><span class="hs-identifier hs-var">kept</span></a></span><span>
+</span><span id="line-175"></span><span>  </span><span id="local-6989586621679310483"><span class="annot"><span class="annottext">supportOf :: forall (l :: S). NameSet l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-var hs-var hs-var hs-var">supportOf</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l
+forall a. a -&gt; a
+</span><span class="hs-identifier hs-var">id</span></span><span>
+</span><span id="line-176"></span><span>
+</span><span id="line-177"></span><span class="hs-comment">-- | Restrict independent fields from left to right, stopping at the first</span><span>
+</span><span id="line-178"></span><span class="hs-comment">-- failure. For example, given @deriveGenericK ''Entry@ for the record below,</span><span>
+</span><span id="line-179"></span><span class="hs-comment">-- we can use all three operations or just 'grestrictAll'.</span><span>
+</span><span id="line-180"></span><span class="hs-comment">--</span><span>
+</span><span id="line-181"></span><span class="hs-comment">-- &gt; data Entry n = Entry Int (Name n) (NameSet n)</span><span>
+</span><span id="line-182"></span><span class="hs-comment">-- &gt; instance Restrictable Entry where</span><span>
+</span><span id="line-183"></span><span class="hs-comment">-- &gt;   restrictOne = grestrictOne</span><span>
+</span><span id="line-184"></span><span class="hs-comment">-- &gt;   restrictAll = grestrictAll</span><span>
+</span><span id="line-185"></span><span class="hs-comment">-- &gt;   supportOf = gsupportOf</span><span>
+</span><span id="line-186"></span><span class="hs-comment">--</span><span>
+</span><span id="line-187"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-188"></span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#grestrictOne"><span class="hs-identifier hs-type">grestrictOne</span></a></span><span>
+</span><span id="line-189"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-keyword">forall</span><span> </span><span id="local-6989586621679310263"><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span></span><span> </span><span id="local-6989586621679310267"><span class="annot"><a href="#local-6989586621679310267"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span id="local-6989586621679310268"><span class="annot"><a href="#local-6989586621679310268"><span class="hs-identifier hs-type">l</span></a></span></span><span class="hs-operator">.</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">GenericK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">RepK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-190"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310267"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310268"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310268"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310268"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310267"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-191"></span><span id="grestrictOne"><span class="annot"><span class="annottext">grestrictOne :: forall (e :: S -&gt; *) (n :: S) (l :: S).
+(GenericK e, GRestrictable (RepK e)) =&gt;
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#grestrictOne"><span class="hs-identifier hs-var hs-var">grestrictOne</span></a></span></span><span> </span><span id="local-6989586621679310491"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310491"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span id="local-6989586621679310492"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310492"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">forall k (f :: k) (x :: LoT k). GenericK f =&gt; RepK f x -&gt; f :@@: x
+</span><span class="hs-identifier hs-var">toK</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310267"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">(RepK e (n ':&amp;&amp;: 'LoT0) -&gt; e n)
+-&gt; Either (Name l) (RepK e (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (e n)
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span>
+</span><span id="line-192"></span><span>  </span><span class="annot"><span class="annottext">Target n l
+-&gt; RepK e (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (RepK e (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; RepK e (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (RepK e (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var">fieldsOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310491"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">forall k (f :: k) (x :: LoT k).
+GenericK f =&gt;
+(f :@@: x) -&gt; RepK f x
+</span><span class="hs-identifier hs-var">fromK</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><a href="#local-6989586621679310263"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310268"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">e l
+e :@@: (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310492"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-193"></span><span>
+</span><span id="line-194"></span><span class="hs-comment">-- | Collect the missing names from all fields. On success rebuild the</span><span>
+</span><span id="line-195"></span><span class="hs-comment">-- record from the restricted fields, copying scope-independent fields.</span><span>
+</span><span id="line-196"></span><span class="hs-comment">-- Use a handwritten instance if the fields must change together.</span><span>
+</span><span id="line-197"></span><span class="hs-comment">--</span><span>
+</span><span id="line-198"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-199"></span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#grestrictAll"><span class="hs-identifier hs-type">grestrictAll</span></a></span><span>
+</span><span id="line-200"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-keyword">forall</span><span> </span><span id="local-6989586621679310287"><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span></span><span> </span><span id="local-6989586621679310288"><span class="annot"><a href="#local-6989586621679310288"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span id="local-6989586621679310289"><span class="annot"><a href="#local-6989586621679310289"><span class="hs-identifier hs-type">l</span></a></span></span><span class="hs-operator">.</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">GenericK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">RepK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-201"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310288"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310289"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310289"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310289"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310288"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-202"></span><span id="grestrictAll"><span class="annot"><span class="annottext">grestrictAll :: forall (e :: S -&gt; *) (n :: S) (l :: S).
+(GenericK e, GRestrictable (RepK e)) =&gt;
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#grestrictAll"><span class="hs-identifier hs-var hs-var">grestrictAll</span></a></span></span><span> </span><span id="local-6989586621679310503"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310503"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span id="local-6989586621679310504"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310504"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">forall k (f :: k) (x :: LoT k). GenericK f =&gt; RepK f x -&gt; f :@@: x
+</span><span class="hs-identifier hs-var">toK</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310288"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">(RepK e (n ':&amp;&amp;: 'LoT0) -&gt; e n)
+-&gt; Either (NameSet l) (RepK e (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (NameSet l) (e n)
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span>
+</span><span id="line-203"></span><span>  </span><span class="annot"><span class="annottext">Target n l
+-&gt; RepK e (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (RepK e (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; RepK e (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (RepK e (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var">fieldsAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310503"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">forall k (f :: k) (x :: LoT k).
+GenericK f =&gt;
+(f :@@: x) -&gt; RepK f x
+</span><span class="hs-identifier hs-var">fromK</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><a href="#local-6989586621679310287"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310289"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">e l
+e :@@: (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310504"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-204"></span><span>
+</span><span id="line-205"></span><span class="hs-comment">-- | Take the union of the supports of the fields.</span><span>
+</span><span id="line-206"></span><span class="hs-comment">--</span><span>
+</span><span id="line-207"></span><span class="hs-comment">-- @since 0.7.0</span><span>
+</span><span id="line-208"></span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#gsupportOf"><span class="hs-identifier hs-type">gsupportOf</span></a></span><span>
+</span><span id="line-209"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-keyword">forall</span><span> </span><span id="local-6989586621679310295"><span class="annot"><a href="#local-6989586621679310295"><span class="hs-identifier hs-type">e</span></a></span></span><span> </span><span id="local-6989586621679310296"><span class="annot"><a href="#local-6989586621679310296"><span class="hs-identifier hs-type">l</span></a></span></span><span class="hs-operator">.</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">GenericK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310295"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">RepK</span></span><span> </span><span class="annot"><a href="#local-6989586621679310295"><span class="hs-identifier hs-type">e</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-210"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310295"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310296"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310296"><span class="hs-identifier hs-type">l</span></a></span><span>
+</span><span id="line-211"></span><span id="gsupportOf"><span class="annot"><span class="annottext">gsupportOf :: forall (e :: S -&gt; *) (l :: S).
+(GenericK e, GRestrictable (RepK e)) =&gt;
+e l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#gsupportOf"><span class="hs-identifier hs-var hs-var">gsupportOf</span></a></span></span><span> </span><span id="local-6989586621679310510"><span class="annot"><span class="annottext">e l
+</span><a href="#local-6989586621679310510"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">RepK e (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (l :: S). RepK e (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (p :: LoT (S -&gt; *) -&gt; *) (l :: S).
+GRestrictable p =&gt;
+p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var">fieldsSupport</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">forall k (f :: k) (x :: LoT k).
+GenericK f =&gt;
+(f :@@: x) -&gt; RepK f x
+</span><span class="hs-identifier hs-var">fromK</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">@</span><span class="annot"><a href="#local-6989586621679310295"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310296"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">e l
+e :@@: (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310510"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-212"></span><span>
+</span><span id="line-213"></span><span class="hs-keyword">class</span><span> </span><span id="GRestrictable"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-var">GRestrictable</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679310285"><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#S"><span class="hs-identifier hs-type">S</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span class="hs-special">)</span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-214"></span><span>  </span><span id="fieldsOne"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-type">fieldsOne</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310283"><span id="local-6989586621679310284"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310283"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310284"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310284"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310284"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310283"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span class="hs-special">)</span></span></span><span>
+</span><span id="line-215"></span><span>  </span><span id="fieldsAll"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-type">fieldsAll</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310293"><span id="local-6989586621679310294"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Target"><span class="hs-identifier hs-type">Target</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310293"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310294"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310294"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310294"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310293"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span class="hs-special">)</span></span></span><span>
+</span><span id="line-216"></span><span>  </span><span id="fieldsSupport"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-type">fieldsSupport</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679310299"><span class="annot"><a href="#local-6989586621679310285"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310299"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:&amp;&amp;:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">LoT0</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310299"><span class="hs-identifier hs-type">l</span></a></span></span><span>
+</span><span id="line-217"></span><span>
+</span><span id="line-218"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310304"><span id="local-6989586621679310305"><span id="local-6989586621679310306"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310304"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">M1</span></span><span> </span><span class="annot"><a href="#local-6989586621679310305"><span class="hs-identifier hs-type">i</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310306"><span class="hs-identifier hs-type">meta</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310304"><span class="hs-identifier hs-type">p</span></a></span><span class="hs-special">)</span></span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-219"></span><span>  </span><span id="local-6989586621679310520"><span class="annot"><span class="annottext">fieldsOne :: forall (n :: S) (l :: S).
+Target n l
+-&gt; M1 i meta p (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (M1 i meta p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsOne</span></a></span></span><span> </span><span id="local-6989586621679310521"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310521"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">M1</span></span><span> </span><span id="local-6989586621679310523"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310523"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0) -&gt; M1 i meta p (n ':&amp;&amp;: 'LoT0)
+forall k i (c :: Meta) (f :: k -&gt; *) (p :: k). f p -&gt; M1 i c f p
+</span><span class="hs-identifier hs-var">M1</span></span><span> </span><span class="annot"><span class="annottext">(p (n ':&amp;&amp;: 'LoT0) -&gt; M1 i meta p (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (M1 i meta p (n ':&amp;&amp;: 'LoT0))
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var">fieldsOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310521"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310523"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-220"></span><span>  </span><span id="local-6989586621679310526"><span class="annot"><span class="annottext">fieldsAll :: forall (n :: S) (l :: S).
+Target n l
+-&gt; M1 i meta p (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (M1 i meta p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsAll</span></a></span></span><span> </span><span id="local-6989586621679310527"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310527"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">M1</span></span><span> </span><span id="local-6989586621679310528"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310528"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0) -&gt; M1 i meta p (n ':&amp;&amp;: 'LoT0)
+forall k i (c :: Meta) (f :: k -&gt; *) (p :: k). f p -&gt; M1 i c f p
+</span><span class="hs-identifier hs-var">M1</span></span><span> </span><span class="annot"><span class="annottext">(p (n ':&amp;&amp;: 'LoT0) -&gt; M1 i meta p (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (NameSet l) (M1 i meta p (n ':&amp;&amp;: 'LoT0))
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var">fieldsAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310527"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310528"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-221"></span><span>  </span><span id="local-6989586621679310530"><span class="annot"><span class="annottext">fieldsSupport :: forall (l :: S). M1 i meta p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsSupport</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">M1</span></span><span> </span><span id="local-6989586621679310531"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310531"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (l :: S). p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (p :: LoT (S -&gt; *) -&gt; *) (l :: S).
+GRestrictable p =&gt;
+p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var">fieldsSupport</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310531"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-222"></span><span>
+</span><span id="line-223"></span><span class="hs-keyword">instance</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="annot"><span class="hs-identifier hs-type">U1</span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-224"></span><span>  </span><span id="local-6989586621679310536"><span class="annot"><span class="annottext">fieldsOne :: forall (n :: S) (l :: S).
+Target n l
+-&gt; U1 (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (U1 (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsOne</span></a></span></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><span class="hs-identifier">_</span></span><span> </span><span class="annot"><span class="annottext">U1 (l ':&amp;&amp;: 'LoT0)
+</span><span class="hs-identifier hs-var">U1</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">U1 (n ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (U1 (n ':&amp;&amp;: 'LoT0))
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="annot"><span class="annottext">U1 (n ':&amp;&amp;: 'LoT0)
+forall k (p :: k). U1 p
+</span><span class="hs-identifier hs-var">U1</span></span><span>
+</span><span id="line-225"></span><span>  </span><span id="local-6989586621679310538"><span class="annot"><span class="annottext">fieldsAll :: forall (n :: S) (l :: S).
+Target n l
+-&gt; U1 (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (U1 (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsAll</span></a></span></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><span class="hs-identifier">_</span></span><span> </span><span class="annot"><span class="annottext">U1 (l ':&amp;&amp;: 'LoT0)
+</span><span class="hs-identifier hs-var">U1</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">U1 (n ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (U1 (n ':&amp;&amp;: 'LoT0))
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="annot"><span class="annottext">U1 (n ':&amp;&amp;: 'LoT0)
+forall k (p :: k). U1 p
+</span><span class="hs-identifier hs-var">U1</span></span><span>
+</span><span id="line-226"></span><span>  </span><span id="local-6989586621679310539"><span class="annot"><span class="annottext">fieldsSupport :: forall (l :: S). U1 (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsSupport</span></a></span></span><span> </span><span class="annot"><span class="annottext">U1 (l ':&amp;&amp;: 'LoT0)
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">emptyNameSet</span></a></span><span>
+</span><span id="line-227"></span><span>
+</span><span id="line-228"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310327"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Kon</span></span><span> </span><span class="annot"><a href="#local-6989586621679310327"><span class="hs-identifier hs-type">a</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-229"></span><span>  </span><span id="local-6989586621679310544"><span class="annot"><span class="annottext">fieldsOne :: forall (n :: S) (l :: S).
+Target n l
+-&gt; Field ('Kon a) (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (Field ('Kon a) (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsOne</span></a></span></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span id="local-6989586621679310546"><span class="annot"><span class="annottext">Interpret ('Kon a) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310546"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Field ('Kon a) (n ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (Field ('Kon a) (n ':&amp;&amp;: 'LoT0))
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Interpret ('Kon a) (n ':&amp;&amp;: 'LoT0)
+-&gt; Field ('Kon a) (n ':&amp;&amp;: 'LoT0)
+forall {d} (t :: Atom d (*)) (x :: LoT d).
+Interpret t x -&gt; Field t x
+</span><span class="hs-identifier hs-var">Field</span></span><span> </span><span class="annot"><span class="annottext">Interpret ('Kon a) (n ':&amp;&amp;: 'LoT0)
+Interpret ('Kon a) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310546"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-230"></span><span>  </span><span id="local-6989586621679310547"><span class="annot"><span class="annottext">fieldsAll :: forall (n :: S) (l :: S).
+Target n l
+-&gt; Field ('Kon a) (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (Field ('Kon a) (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsAll</span></a></span></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span id="local-6989586621679310548"><span class="annot"><span class="annottext">Interpret ('Kon a) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310548"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Field ('Kon a) (n ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (Field ('Kon a) (n ':&amp;&amp;: 'LoT0))
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Interpret ('Kon a) (n ':&amp;&amp;: 'LoT0)
+-&gt; Field ('Kon a) (n ':&amp;&amp;: 'LoT0)
+forall {d} (t :: Atom d (*)) (x :: LoT d).
+Interpret t x -&gt; Field t x
+</span><span class="hs-identifier hs-var">Field</span></span><span> </span><span class="annot"><span class="annottext">Interpret ('Kon a) (n ':&amp;&amp;: 'LoT0)
+Interpret ('Kon a) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310548"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-231"></span><span>  </span><span id="local-6989586621679310549"><span class="annot"><span class="annottext">fieldsSupport :: forall (l :: S). Field ('Kon a) (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsSupport</span></a></span></span><span> </span><span class="annot"><span class="annottext">Field ('Kon a) (l ':&amp;&amp;: 'LoT0)
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">emptyNameSet</span></a></span><span>
+</span><span id="line-232"></span><span>
+</span><span id="line-233"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310341"><span class="annot"><a href="Control.Monad.Foil.Restriction.html#Restrictable"><span class="hs-identifier hs-type">Restrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310341"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Kon</span></span><span> </span><span class="annot"><a href="#local-6989586621679310341"><span class="hs-identifier hs-type">e</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:@:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">Var0</span></span><span class="hs-special">)</span><span class="hs-special">)</span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-234"></span><span>  </span><span id="local-6989586621679310557"><span class="annot"><span class="annottext">fieldsOne :: forall (n :: S) (l :: S).
+Target n l
+-&gt; Field ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) (Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsOne</span></a></span></span><span> </span><span id="local-6989586621679310558"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310558"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span id="local-6989586621679310559"><span class="annot"><span class="annottext">Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310559"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">e n -&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+Interpret ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+-&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+forall {d} (t :: Atom d (*)) (x :: LoT d).
+Interpret t x -&gt; Field t x
+</span><span class="hs-identifier hs-var">Field</span></span><span> </span><span class="annot"><span class="annottext">(e n -&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (e n)
+-&gt; Either (Name l) (Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (Name l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictOne"><span class="hs-identifier hs-var">restrictOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310558"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310559"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-235"></span><span>  </span><span id="local-6989586621679310562"><span class="annot"><span class="annottext">fieldsAll :: forall (n :: S) (l :: S).
+Target n l
+-&gt; Field ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) (Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsAll</span></a></span></span><span> </span><span id="local-6989586621679310563"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310563"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span id="local-6989586621679310564"><span class="annot"><span class="annottext">Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310564"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">e n -&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+Interpret ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+-&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0)
+forall {d} (t :: Atom d (*)) (x :: LoT d).
+Interpret t x -&gt; Field t x
+</span><span class="hs-identifier hs-var">Field</span></span><span> </span><span class="annot"><span class="annottext">(e n -&gt; Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (NameSet l) (e n)
+-&gt; Either (NameSet l) (Field ('Kon e ':@: Var0) (n ':&amp;&amp;: 'LoT0))
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (n :: S) (l :: S).
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+Restrictable e =&gt;
+Target n l -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><a href="Control.Monad.Foil.Restriction.html#restrictAll"><span class="hs-identifier hs-var">restrictAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310563"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310564"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-236"></span><span>  </span><span id="local-6989586621679310566"><span class="annot"><span class="annottext">fieldsSupport :: forall (l :: S).
+Field ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsSupport</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span id="local-6989586621679310567"><span class="annot"><span class="annottext">Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310567"><span class="hs-identifier hs-var">x</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">e l -&gt; NameSet l
+forall (l :: S). e l -&gt; NameSet l
+forall (e :: S -&gt; *) (l :: S). Restrictable e =&gt; e l -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#supportOf"><span class="hs-identifier hs-var">supportOf</span></a></span><span> </span><span class="annot"><span class="annottext">e l
+Interpret ('Kon e ':@: Var0) (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310567"><span class="hs-identifier hs-var">x</span></a></span><span>
+</span><span id="line-237"></span><span>
+</span><span id="line-238"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679310349"><span id="local-6989586621679310350"><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310349"><span class="hs-identifier hs-type">p</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679310350"><span class="hs-identifier hs-type">q</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Restriction.html#GRestrictable"><span class="hs-identifier hs-type">GRestrictable</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679310349"><span class="hs-identifier hs-type">p</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:*:</span></span><span> </span><span class="annot"><a href="#local-6989586621679310350"><span class="hs-identifier hs-type">q</span></a></span><span class="hs-special">)</span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-239"></span><span>  </span><span id="local-6989586621679310579"><span class="annot"><span class="annottext">fieldsOne :: forall (n :: S) (l :: S).
+Target n l
+-&gt; (:*:) p q (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (Name l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsOne</span></a></span></span><span> </span><span id="local-6989586621679310580"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310580"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679310581"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310581"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="annot"><span class="hs-operator hs-type">:*:</span></span><span> </span><span id="local-6989586621679310583"><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310583"><span class="hs-identifier hs-var">y</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0) -&gt; q (n ':&amp;&amp;: 'LoT0) -&gt; (:*:) p q (n ':&amp;&amp;: 'LoT0)
+forall k (f :: k -&gt; *) (g :: k -&gt; *) (p :: k).
+f p -&gt; g p -&gt; (:*:) f g p
+</span><span class="hs-operator hs-var">(:*:)</span></span><span> </span><span class="annot"><span class="annottext">(p (n ':&amp;&amp;: 'LoT0)
+ -&gt; q (n ':&amp;&amp;: 'LoT0) -&gt; (:*:) p q (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (q (n ':&amp;&amp;: 'LoT0) -&gt; (:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var">fieldsOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310580"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310581"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="annot"><span class="annottext">Either (Name l) (q (n ':&amp;&amp;: 'LoT0) -&gt; (:*:) p q (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) (q (n ':&amp;&amp;: 'LoT0))
+-&gt; Either (Name l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall a b.
+Either (Name l) (a -&gt; b) -&gt; Either (Name l) a -&gt; Either (Name l) b
+forall (f :: * -&gt; *) a b. Applicative f =&gt; f (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;*&gt;</span></span><span> </span><span class="annot"><span class="annottext">Target n l
+-&gt; q (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (q (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; q (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (q (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (Name l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsOne"><span class="hs-identifier hs-var">fieldsOne</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310580"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310583"><span class="hs-identifier hs-var">y</span></a></span><span>
+</span><span id="line-240"></span><span>  </span><span id="local-6989586621679310588"><span class="annot"><span class="annottext">fieldsAll :: forall (n :: S) (l :: S).
+Target n l
+-&gt; (:*:) p q (l ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsAll</span></a></span></span><span> </span><span id="local-6989586621679310589"><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310589"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679310590"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310590"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="annot"><span class="hs-operator hs-type">:*:</span></span><span> </span><span id="local-6989586621679310591"><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310591"><span class="hs-identifier hs-var">y</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-keyword">case</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var">fieldsAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310589"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310590"><span class="hs-identifier hs-var">x</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">Target n l
+-&gt; q (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (q (n ':&amp;&amp;: 'LoT0))
+forall (n :: S) (l :: S).
+Target n l
+-&gt; q (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (q (n ':&amp;&amp;: 'LoT0))
+forall (p :: LoT (S -&gt; *) -&gt; *) (n :: S) (l :: S).
+GRestrictable p =&gt;
+Target n l
+-&gt; p (l ':&amp;&amp;: 'LoT0) -&gt; Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsAll"><span class="hs-identifier hs-var">fieldsAll</span></a></span><span> </span><span class="annot"><span class="annottext">Target n l
+</span><a href="#local-6989586621679310589"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310591"><span class="hs-identifier hs-var">y</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-241"></span><span>    </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310592"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310592"><span class="hs-identifier hs-var">a</span></a></span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310593"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310593"><span class="hs-identifier hs-var">b</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Either (NameSet l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310592"><span class="hs-identifier hs-var">a</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; NameSet l
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310593"><span class="hs-identifier hs-var">b</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-242"></span><span>    </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310594"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310594"><span class="hs-identifier hs-var">a</span></a></span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">Either (NameSet l) (q (n ':&amp;&amp;: 'LoT0))
+</span><span class="hs-identifier">_</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Either (NameSet l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310594"><span class="hs-identifier hs-var">a</span></a></span><span>
+</span><span id="line-243"></span><span>    </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Either (NameSet l) (p (n ':&amp;&amp;: 'LoT0))
+</span><span class="hs-identifier">_</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span id="local-6989586621679310595"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310595"><span class="hs-identifier hs-var">b</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Either (NameSet l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679310595"><span class="hs-identifier hs-var">b</span></a></span><span>
+</span><span id="line-244"></span><span>    </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span id="local-6989586621679310596"><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310596"><span class="hs-identifier hs-var">a</span></a></span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span id="local-6989586621679310597"><span class="annot"><span class="annottext">q (n ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310597"><span class="hs-identifier hs-var">b</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">(:*:) p q (n ':&amp;&amp;: 'LoT0)
+-&gt; Either (NameSet l) ((:*:) p q (n ':&amp;&amp;: 'LoT0))
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310596"><span class="hs-identifier hs-var">a</span></a></span><span> </span><span class="annot"><span class="annottext">p (n ':&amp;&amp;: 'LoT0) -&gt; q (n ':&amp;&amp;: 'LoT0) -&gt; (:*:) p q (n ':&amp;&amp;: 'LoT0)
+forall k (f :: k -&gt; *) (g :: k -&gt; *) (p :: k).
+f p -&gt; g p -&gt; (:*:) f g p
+</span><span class="hs-operator hs-var">:*:</span></span><span> </span><span class="annot"><span class="annottext">q (n ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310597"><span class="hs-identifier hs-var">b</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-245"></span><span>  </span><span id="local-6989586621679310601"><span class="annot"><span class="annottext">fieldsSupport :: forall (l :: S). (:*:) p q (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var hs-var hs-var hs-var">fieldsSupport</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679310602"><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310602"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="annot"><span class="hs-operator hs-type">:*:</span></span><span> </span><span id="local-6989586621679310603"><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310603"><span class="hs-identifier hs-var">y</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (l :: S). p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (p :: LoT (S -&gt; *) -&gt; *) (l :: S).
+GRestrictable p =&gt;
+p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var">fieldsSupport</span></a></span><span> </span><span class="annot"><span class="annottext">p (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310602"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; NameSet l
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (l :: S). q (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+forall (p :: LoT (S -&gt; *) -&gt; *) (l :: S).
+GRestrictable p =&gt;
+p (l ':&amp;&amp;: 'LoT0) -&gt; NameSet l
+</span><a href="Control.Monad.Foil.Restriction.html#fieldsSupport"><span class="hs-identifier hs-var">fieldsSupport</span></a></span><span> </span><span class="annot"><span class="annottext">q (l ':&amp;&amp;: 'LoT0)
+</span><a href="#local-6989586621679310603"><span class="hs-identifier hs-var">y</span></a></span><span>
+</span><span id="line-246"></span></pre></body></html>

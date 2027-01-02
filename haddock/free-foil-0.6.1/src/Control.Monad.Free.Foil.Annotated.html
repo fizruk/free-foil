@@ -1,0 +1,459 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" type="text/css" href="style.css" /><script type="text/javascript" src="highlight.js"></script></head><body><pre><span class="hs-pragma">{-# LANGUAGE DataKinds             #-}</span><span>
+</span><span id="line-2"></span><span class="hs-pragma">{-# LANGUAGE DeriveGeneric         #-}</span><span>
+</span><span id="line-3"></span><span class="hs-pragma">{-# LANGUAGE DeriveTraversable     #-}</span><span>
+</span><span id="line-4"></span><span class="hs-pragma">{-# LANGUAGE FlexibleContexts      #-}</span><span>
+</span><span id="line-5"></span><span class="hs-pragma">{-# LANGUAGE FlexibleInstances     #-}</span><span>
+</span><span id="line-6"></span><span class="hs-pragma">{-# LANGUAGE LambdaCase            #-}</span><span>
+</span><span id="line-7"></span><span class="hs-pragma">{-# LANGUAGE MultiParamTypeClasses #-}</span><span>
+</span><span id="line-8"></span><span class="hs-pragma">{-# LANGUAGE PatternSynonyms       #-}</span><span>
+</span><span id="line-9"></span><span class="hs-pragma">{-# LANGUAGE PolyKinds             #-}</span><span>
+</span><span id="line-10"></span><span class="hs-pragma">{-# LANGUAGE StandaloneDeriving    #-}</span><span>
+</span><span id="line-11"></span><span class="hs-pragma">{-# LANGUAGE TemplateHaskell       #-}</span><span>
+</span><span id="line-12"></span><span class="hs-pragma">{-# LANGUAGE TypeFamilies          #-}</span><span>
+</span><span id="line-13"></span><span class="hs-pragma">{-# LANGUAGE TypeOperators         #-}</span><span>
+</span><span id="line-14"></span><span class="hs-pragma">{-# LANGUAGE UndecidableInstances  #-}</span><span>
+</span><span id="line-15"></span><span>
+</span><span id="line-16"></span><span class="hs-comment">-- | Annotating every node of a free foil term.</span><span>
+</span><span id="line-17"></span><span class="hs-comment">--</span><span>
+</span><span id="line-18"></span><span class="hs-comment">-- A node can be annotated with anything: a source position, a type, a memoised</span><span>
+</span><span id="line-19"></span><span class="hs-comment">-- normal form. 'AnnSig' turns a signature into an annotated one, and</span><span>
+</span><span id="line-20"></span><span class="hs-comment">-- 'AnnAST' is the annotated syntax it generates.</span><span>
+</span><span id="line-21"></span><span class="hs-comment">--</span><span>
+</span><span id="line-22"></span><span class="hs-comment">-- The annotation is a /functor of the term/, and that is what lets it depend on</span><span>
+</span><span id="line-23"></span><span class="hs-comment">-- the node's scope. In @'AST' binder sig n@ the signature's term parameter /is/</span><span>
+</span><span id="line-24"></span><span class="hs-comment">-- the AST at the node's own scope, so an annotation built from it holds terms</span><span>
+</span><span id="line-25"></span><span class="hs-comment">-- in that scope, which is what a type annotation in a dependent language needs.</span><span>
+</span><span id="line-26"></span><span class="hs-comment">-- An annotation that ignores the term (a source position, say) is @'Const' a@.</span><span>
+</span><span id="line-27"></span><span class="hs-comment">--</span><span>
+</span><span id="line-28"></span><span class="hs-comment">-- Whether two annotations must agree for their nodes to match is a property of</span><span>
+</span><span id="line-29"></span><span class="hs-comment">-- @ann@, and not of 'AnnSig'. Two examples:</span><span>
+</span><span id="line-30"></span><span class="hs-comment">--</span><span>
+</span><span id="line-31"></span><span class="hs-comment">-- An annotation that ignores the term (a source position) and /is/ compared:</span><span>
+</span><span id="line-32"></span><span class="hs-comment">--</span><span>
+</span><span id="line-33"></span><span class="hs-comment">-- &gt; instance Eq a =&gt; ZipMatchK (Const (a :: Type)) where</span><span>
+</span><span id="line-34"></span><span class="hs-comment">-- &gt;   zipMatchWithK _ (Const l) (Const r)</span><span>
+</span><span id="line-35"></span><span class="hs-comment">-- &gt;     | l == r    = Just (Const l)</span><span>
+</span><span id="line-36"></span><span class="hs-comment">-- &gt;     | otherwise = Nothing</span><span>
+</span><span id="line-37"></span><span class="hs-comment">--</span><span>
+</span><span id="line-38"></span><span class="hs-comment">-- An annotation that holds terms (a type, say) and is /ignored/, so that two</span><span>
+</span><span id="line-39"></span><span class="hs-comment">-- terms differing only in their types are &#945;-equivalent. Make the held term</span><span>
+</span><span id="line-40"></span><span class="hs-comment">-- optional, so that pairing can fail /without/ failing the match:</span><span>
+</span><span id="line-41"></span><span class="hs-comment">--</span><span>
+</span><span id="line-42"></span><span class="hs-comment">-- &gt; newtype TypeOf term = TypeOf (Maybe term)</span><span>
+</span><span id="line-43"></span><span class="hs-comment">-- &gt;</span><span>
+</span><span id="line-44"></span><span class="hs-comment">-- &gt; instance ZipMatchK TypeOf where</span><span>
+</span><span id="line-45"></span><span class="hs-comment">-- &gt;   zipMatchWithK (f :^: M0) (TypeOf l) (TypeOf r) =</span><span>
+</span><span id="line-46"></span><span class="hs-comment">-- &gt;     Just (TypeOf (do { a &lt;- l; b &lt;- r; f a b }))</span><span>
+</span><span id="line-47"></span><span class="hs-comment">--</span><span>
+</span><span id="line-48"></span><span class="hs-comment">-- 'alphaEquiv' only checks whether matching succeeds. For this reason</span><span>
+</span><span id="line-49"></span><span class="hs-comment">-- the instance returns 'Just' before pairing any terms. If pairing fails,</span><span>
+</span><span id="line-50"></span><span class="hs-comment">-- the resulting annotation is empty. A generic instance would also compare</span><span>
+</span><span id="line-51"></span><span class="hs-comment">-- the shape of the annotations and reject a match between a node with a</span><span>
+</span><span id="line-52"></span><span class="hs-comment">-- memoised type and one without it.</span><span>
+</span><span id="line-53"></span><span class="hs-comment">--</span><span>
+</span><span id="line-54"></span><span class="hs-comment">-- In contrast, 'supportOf' visits every term retained in an annotation.</span><span>
+</span><span id="line-55"></span><span class="hs-comment">-- For cyclic annotations this traversal can diverge. In that case compute</span><span>
+</span><span id="line-56"></span><span class="hs-comment">-- support on an annotation-free representation or provide a terminating</span><span>
+</span><span id="line-57"></span><span class="hs-comment">-- check for the particular kind of annotation.</span><span>
+</span><span id="line-58"></span><span class="hs-keyword">module</span><span> </span><span class="hs-identifier">Control.Monad.Free.Foil.Annotated</span><span> </span><span class="hs-special">(</span><span>
+</span><span id="line-59"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier">AnnSig</span></a></span><span class="hs-special">(</span><span class="hs-glyph">..</span><span class="hs-special">)</span><span class="hs-special">,</span><span>
+</span><span id="line-60"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier">AnnAST</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-61"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnScopedAST"><span class="hs-identifier">AnnScopedAST</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-62"></span><span>  </span><span class="hs-keyword">pattern</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-identifier">AnnNode</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-63"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#annotationOf"><span class="hs-identifier">annotationOf</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-64"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier">freeVarsOfAnnotated</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-65"></span><span class="hs-special">)</span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-66"></span><span>
+</span><span id="line-67"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Bifoldable</span></span><span>
+</span><span id="line-68"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Bifunctor</span></span><span>
+</span><span id="line-69"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Bitraversable</span></span><span>
+</span><span id="line-70"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Kind</span></span><span>             </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">Type</span></span><span class="hs-special">)</span><span>
+</span><span id="line-71"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Maybe</span></span><span>            </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">mapMaybe</span></span><span class="hs-special">)</span><span>
+</span><span id="line-72"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><a href="Data.ZipMatchK.TH.html"><span class="hs-identifier">Data.ZipMatchK.TH</span></a></span><span>     </span><span class="hs-special">(</span><span class="annot"><a href="Data.ZipMatchK.TH.html#deriveZipMatchK2"><span class="hs-identifier">deriveZipMatchK2</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-73"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Generics.Kind</span></span><span>         </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">GenericK</span></span><span> </span><span class="hs-special">(</span><span class="hs-glyph">..</span><span class="hs-special">)</span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier">Field</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier">Var0</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier">Var1</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-operator">(:$:)</span></span><span class="hs-special">,</span><span>
+</span><span id="line-74"></span><span>                                        </span><span class="annot"><span class="hs-identifier">Atom</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-operator">(:@:)</span></span><span class="hs-special">)</span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-operator">(:*:)</span></span><span class="hs-special">)</span><span>
+</span><span id="line-75"></span><span class="hs-keyword">import</span><span> </span><span class="hs-keyword">qualified</span><span> </span><span class="annot"><span class="hs-identifier">GHC.Generics</span></span><span>          </span><span class="hs-keyword">as</span><span> </span><span class="annot"><span class="hs-identifier">GHC</span></span><span>
+</span><span id="line-76"></span><span>
+</span><span id="line-77"></span><span class="hs-keyword">import</span><span> </span><span class="hs-keyword">qualified</span><span> </span><span class="annot"><a href="Control.Monad.Foil.html"><span class="hs-identifier">Control.Monad.Foil</span></a></span><span>    </span><span class="hs-keyword">as</span><span> </span><span class="annot"><span class="hs-identifier">Foil</span></span><span>
+</span><span id="line-78"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><a href="Control.Monad.Free.Foil.html"><span class="hs-identifier">Control.Monad.Free.Foil</span></a></span><span>
+</span><span id="line-79"></span><span>
+</span><span id="line-80"></span><span class="hs-comment">-- | A signature, with every node annotated by an @ann@ built from the node's term.</span><span>
+</span><span id="line-81"></span><span class="hs-comment">--</span><span>
+</span><span id="line-82"></span><span class="hs-comment">-- The annotation is applied to the /term/ parameter, so in an</span><span>
+</span><span id="line-83"></span><span class="hs-comment">-- @'AST' binder ('AnnSig' ann sig) n@ it holds terms in the node's own scope.</span><span>
+</span><span id="line-84"></span><span class="hs-comment">--</span><span>
+</span><span id="line-85"></span><span class="hs-comment">-- 'bifoldMap' visits the annotation before the signature, in the same</span><span>
+</span><span id="line-86"></span><span class="hs-comment">-- order as 'bitraverse'. Thus 'unsinkAST' checks names used only in the</span><span>
+</span><span id="line-87"></span><span class="hs-comment">-- annotation even when matching ignores it.</span><span>
+</span><span id="line-88"></span><span class="hs-comment">--</span><span>
+</span><span id="line-89"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-90"></span><span class="hs-keyword">data</span><span> </span><span id="AnnSig"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-var">AnnSig</span></a></span></span><span> </span><span class="hs-special">(</span><span id="local-6989586621679326843"><span class="annot"><a href="#local-6989586621679326843"><span class="hs-identifier hs-type">ann</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span id="local-6989586621679326845"><span class="annot"><a href="#local-6989586621679326845"><span class="hs-identifier hs-type">sig</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Type</span></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679326846"><span class="annot"><a href="#local-6989586621679326846"><span class="hs-identifier hs-type">scope</span></a></span></span><span> </span><span id="local-6989586621679326844"><span class="annot"><a href="#local-6989586621679326844"><span class="hs-identifier hs-type">term</span></a></span></span><span>
+</span><span id="line-91"></span><span>  </span><span class="hs-glyph">=</span><span> </span><span id="AnnSig"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-var">AnnSig</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326843"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326844"><span class="hs-identifier hs-type">term</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326845"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326846"><span class="hs-identifier hs-type">scope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326844"><span class="hs-identifier hs-type">term</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-92"></span><span>  </span><span class="hs-keyword">deriving</span><span> </span><span class="hs-special">(</span><span id="local-6989586621679327096"><span id="local-6989586621679327098"><span class="annot"><span class="annottext">(forall x.
+ AnnSig ann sig scope term -&gt; Rep (AnnSig ann sig scope term) x)
+-&gt; (forall x.
+    Rep (AnnSig ann sig scope term) x -&gt; AnnSig ann sig scope term)
+-&gt; Generic (AnnSig ann sig scope term)
+forall x.
+Rep (AnnSig ann sig scope term) x -&gt; AnnSig ann sig scope term
+forall x.
+AnnSig ann sig scope term -&gt; Rep (AnnSig ann sig scope term) x
+forall a.
+(forall x. a -&gt; Rep a x) -&gt; (forall x. Rep a x -&gt; a) -&gt; Generic a
+forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term x.
+Rep (AnnSig ann sig scope term) x -&gt; AnnSig ann sig scope term
+forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term x.
+AnnSig ann sig scope term -&gt; Rep (AnnSig ann sig scope term) x
+$cfrom :: forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term x.
+AnnSig ann sig scope term -&gt; Rep (AnnSig ann sig scope term) x
+from :: forall x.
+AnnSig ann sig scope term -&gt; Rep (AnnSig ann sig scope term) x
+$cto :: forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term x.
+Rep (AnnSig ann sig scope term) x -&gt; AnnSig ann sig scope term
+to :: forall x.
+Rep (AnnSig ann sig scope term) x -&gt; AnnSig ann sig scope term
+</span><span class="hs-identifier hs-var hs-var hs-var hs-var hs-var hs-var">GHC.Generic</span></span></span></span><span class="hs-special">)</span><span>
+</span><span id="line-93"></span><span>
+</span><span id="line-94"></span><span id="local-6989586621679326769"><span id="local-6989586621679326770"><span id="local-6989586621679326771"><span id="local-6989586621679327104"><span id="local-6989586621679327108"><span class="hs-keyword">deriving</span><span> </span><span class="hs-keyword">instance</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Functor</span></span><span> </span><span class="annot"><a href="#local-6989586621679326769"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Functor</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326770"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326771"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-95"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Functor</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326769"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326770"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326771"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span></span></span></span></span></span><span>
+</span><span id="line-96"></span><span id="local-6989586621679326798"><span id="local-6989586621679326799"><span id="local-6989586621679326800"><span id="local-6989586621679327116"><span id="local-6989586621679327122"><span id="local-6989586621679327130"><span id="local-6989586621679327135"><span id="local-6989586621679327139"><span id="local-6989586621679327142"><span id="local-6989586621679327145"><span id="local-6989586621679327148"><span id="local-6989586621679327151"><span id="local-6989586621679327154"><span id="local-6989586621679327157"><span id="local-6989586621679327161"><span id="local-6989586621679327164"><span id="local-6989586621679327169"><span id="local-6989586621679327174"><span id="local-6989586621679327179"><span id="local-6989586621679327184"><span class="hs-keyword">deriving</span><span> </span><span class="hs-keyword">instance</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326798"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326799"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326800"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-97"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326798"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326799"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326800"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span><span>
+</span><span id="line-98"></span><span id="local-6989586621679326819"><span id="local-6989586621679326820"><span id="local-6989586621679326821"><span id="local-6989586621679327200"><span id="local-6989586621679327208"><span id="local-6989586621679327214"><span id="local-6989586621679327219"><span class="hs-keyword">deriving</span><span> </span><span class="hs-keyword">instance</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Traversable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326819"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Traversable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326820"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326821"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-99"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Traversable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326819"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326820"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326821"><span class="hs-identifier hs-type">scope</span></a></span><span class="hs-special">)</span></span></span></span></span></span></span></span><span>
+</span><span id="line-100"></span><span>
+</span><span id="line-101"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679326837"><span id="local-6989586621679326838"><span id="local-6989586621679327232"><span id="local-6989586621679327236"><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Functor</span></span><span> </span><span class="annot"><a href="#local-6989586621679326837"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifunctor</span></span><span> </span><span class="annot"><a href="#local-6989586621679326838"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifunctor</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326837"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326838"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span></span></span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-102"></span><span>  </span><span id="local-6989586621679327243"><span class="annot"><span class="annottext">bimap :: forall a b c d.
+(a -&gt; b) -&gt; (c -&gt; d) -&gt; AnnSig ann sig a c -&gt; AnnSig ann sig b d
+</span><a href="#local-6989586621679327243"><span class="hs-identifier hs-var hs-var hs-var hs-var">bimap</span></a></span></span><span> </span><span id="local-6989586621679327245"><span class="annot"><span class="annottext">a -&gt; b
+</span><a href="#local-6989586621679327245"><span class="hs-identifier hs-var">f</span></a></span></span><span> </span><span id="local-6989586621679327246"><span class="annot"><span class="annottext">c -&gt; d
+</span><a href="#local-6989586621679327246"><span class="hs-identifier hs-var">g</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span id="local-6989586621679327247"><span class="annot"><span class="annottext">ann c
+</span><a href="#local-6989586621679327247"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span id="local-6989586621679327248"><span class="annot"><span class="annottext">sig a c
+</span><a href="#local-6989586621679327248"><span class="hs-identifier hs-var">sig</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">ann d -&gt; sig b d -&gt; AnnSig ann sig b d
+forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term.
+ann term -&gt; sig scope term -&gt; AnnSig ann sig scope term
+</span><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-var">AnnSig</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">(c -&gt; d) -&gt; ann c -&gt; ann d
+forall a b. (a -&gt; b) -&gt; ann a -&gt; ann b
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-identifier hs-var">fmap</span></span><span> </span><span class="annot"><span class="annottext">c -&gt; d
+</span><a href="#local-6989586621679327246"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">ann c
+</span><a href="#local-6989586621679327247"><span class="hs-identifier hs-var">ann</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">(a -&gt; b) -&gt; (c -&gt; d) -&gt; sig a c -&gt; sig b d
+forall a b c d. (a -&gt; b) -&gt; (c -&gt; d) -&gt; sig a c -&gt; sig b d
+forall (p :: * -&gt; * -&gt; *) a b c d.
+Bifunctor p =&gt;
+(a -&gt; b) -&gt; (c -&gt; d) -&gt; p a c -&gt; p b d
+</span><span class="hs-identifier hs-var">bimap</span></span><span> </span><span class="annot"><span class="annottext">a -&gt; b
+</span><a href="#local-6989586621679327245"><span class="hs-identifier hs-var">f</span></a></span><span> </span><span class="annot"><span class="annottext">c -&gt; d
+</span><a href="#local-6989586621679327246"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">sig a c
+</span><a href="#local-6989586621679327248"><span class="hs-identifier hs-var">sig</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-103"></span><span>
+</span><span id="line-104"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679326862"><span id="local-6989586621679326863"><span id="local-6989586621679327252"><span id="local-6989586621679327259"><span id="local-6989586621679327262"><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326862"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifoldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326863"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifoldable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326862"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326863"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span></span></span></span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-105"></span><span>  </span><span id="local-6989586621679327273"><span class="annot"><span class="annottext">bifoldMap :: forall m a b.
+Monoid m =&gt;
+(a -&gt; m) -&gt; (b -&gt; m) -&gt; AnnSig ann sig a b -&gt; m
+</span><span class="hs-identifier hs-var hs-var hs-var hs-var">bifoldMap</span></span></span><span> </span><span id="local-6989586621679327274"><span class="annot"><span class="annottext">a -&gt; m
+</span><a href="#local-6989586621679327274"><span class="hs-identifier hs-var">f</span></a></span></span><span> </span><span id="local-6989586621679327275"><span class="annot"><span class="annottext">b -&gt; m
+</span><a href="#local-6989586621679327275"><span class="hs-identifier hs-var">g</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span id="local-6989586621679327276"><span class="annot"><span class="annottext">ann b
+</span><a href="#local-6989586621679327276"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span id="local-6989586621679327277"><span class="annot"><span class="annottext">sig a b
+</span><a href="#local-6989586621679327277"><span class="hs-identifier hs-var">sig</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">(b -&gt; m) -&gt; ann b -&gt; m
+forall m a. Monoid m =&gt; (a -&gt; m) -&gt; ann a -&gt; m
+forall (t :: * -&gt; *) m a.
+(Foldable t, Monoid m) =&gt;
+(a -&gt; m) -&gt; t a -&gt; m
+</span><span class="hs-identifier hs-var">foldMap</span></span><span> </span><span class="annot"><span class="annottext">b -&gt; m
+</span><a href="#local-6989586621679327275"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">ann b
+</span><a href="#local-6989586621679327276"><span class="hs-identifier hs-var">ann</span></a></span><span> </span><span class="annot"><span class="annottext">m -&gt; m -&gt; m
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">(a -&gt; m) -&gt; (b -&gt; m) -&gt; sig a b -&gt; m
+forall m a b. Monoid m =&gt; (a -&gt; m) -&gt; (b -&gt; m) -&gt; sig a b -&gt; m
+forall (p :: * -&gt; * -&gt; *) m a b.
+(Bifoldable p, Monoid m) =&gt;
+(a -&gt; m) -&gt; (b -&gt; m) -&gt; p a b -&gt; m
+</span><span class="hs-identifier hs-var">bifoldMap</span></span><span> </span><span class="annot"><span class="annottext">a -&gt; m
+</span><a href="#local-6989586621679327274"><span class="hs-identifier hs-var">f</span></a></span><span> </span><span class="annot"><span class="annottext">b -&gt; m
+</span><a href="#local-6989586621679327275"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">sig a b
+</span><a href="#local-6989586621679327277"><span class="hs-identifier hs-var">sig</span></a></span><span>
+</span><span id="line-106"></span><span>
+</span><span id="line-107"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679326878"><span id="local-6989586621679326879"><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Traversable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326878"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bitraversable</span></span><span> </span><span class="annot"><a href="#local-6989586621679326879"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bitraversable</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326878"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326879"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-108"></span><span>  </span><span id="local-6989586621679327303"><span class="annot"><span class="annottext">bitraverse :: forall (f :: * -&gt; *) a c b d.
+Applicative f =&gt;
+(a -&gt; f c)
+-&gt; (b -&gt; f d) -&gt; AnnSig ann sig a b -&gt; f (AnnSig ann sig c d)
+</span><span class="hs-identifier hs-var hs-var hs-var hs-var">bitraverse</span></span></span><span> </span><span id="local-6989586621679327304"><span class="annot"><span class="annottext">a -&gt; f c
+</span><a href="#local-6989586621679327304"><span class="hs-identifier hs-var">f</span></a></span></span><span> </span><span id="local-6989586621679327305"><span class="annot"><span class="annottext">b -&gt; f d
+</span><a href="#local-6989586621679327305"><span class="hs-identifier hs-var">g</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span id="local-6989586621679327306"><span class="annot"><span class="annottext">ann b
+</span><a href="#local-6989586621679327306"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span id="local-6989586621679327307"><span class="annot"><span class="annottext">sig a b
+</span><a href="#local-6989586621679327307"><span class="hs-identifier hs-var">sig</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">ann d -&gt; sig c d -&gt; AnnSig ann sig c d
+forall (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *) scope term.
+ann term -&gt; sig scope term -&gt; AnnSig ann sig scope term
+</span><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-var">AnnSig</span></a></span><span> </span><span class="annot"><span class="annottext">(ann d -&gt; sig c d -&gt; AnnSig ann sig c d)
+-&gt; f (ann d) -&gt; f (sig c d -&gt; AnnSig ann sig c d)
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">(b -&gt; f d) -&gt; ann b -&gt; f (ann d)
+forall (t :: * -&gt; *) (f :: * -&gt; *) a b.
+(Traversable t, Applicative f) =&gt;
+(a -&gt; f b) -&gt; t a -&gt; f (t b)
+forall (f :: * -&gt; *) a b.
+Applicative f =&gt;
+(a -&gt; f b) -&gt; ann a -&gt; f (ann b)
+</span><span class="hs-identifier hs-var">traverse</span></span><span> </span><span class="annot"><span class="annottext">b -&gt; f d
+</span><a href="#local-6989586621679327305"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">ann b
+</span><a href="#local-6989586621679327306"><span class="hs-identifier hs-var">ann</span></a></span><span> </span><span class="annot"><span class="annottext">f (sig c d -&gt; AnnSig ann sig c d)
+-&gt; f (sig c d) -&gt; f (AnnSig ann sig c d)
+forall a b. f (a -&gt; b) -&gt; f a -&gt; f b
+forall (f :: * -&gt; *) a b. Applicative f =&gt; f (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;*&gt;</span></span><span> </span><span class="annot"><span class="annottext">(a -&gt; f c) -&gt; (b -&gt; f d) -&gt; sig a b -&gt; f (sig c d)
+forall (f :: * -&gt; *) a c b d.
+Applicative f =&gt;
+(a -&gt; f c) -&gt; (b -&gt; f d) -&gt; sig a b -&gt; f (sig c d)
+forall (t :: * -&gt; * -&gt; *) (f :: * -&gt; *) a c b d.
+(Bitraversable t, Applicative f) =&gt;
+(a -&gt; f c) -&gt; (b -&gt; f d) -&gt; t a b -&gt; f (t c d)
+</span><span class="hs-identifier hs-var">bitraverse</span></span><span> </span><span class="annot"><span class="annottext">a -&gt; f c
+</span><a href="#local-6989586621679327304"><span class="hs-identifier hs-var">f</span></a></span><span> </span><span class="annot"><span class="annottext">b -&gt; f d
+</span><a href="#local-6989586621679327305"><span class="hs-identifier hs-var">g</span></a></span><span> </span><span class="annot"><span class="annottext">sig a b
+</span><a href="#local-6989586621679327307"><span class="hs-identifier hs-var">sig</span></a></span><span>
+</span><span id="line-109"></span><span>
+</span><span id="line-110"></span><span class="hs-keyword">instance</span><span> </span><span id="local-6989586621679326934"><span id="local-6989586621679326935"><span id="local-6989586621679327311"><span id="local-6989586621679327319"><span class="annot"><span class="hs-identifier hs-type">GenericK</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326934"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326935"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span></span></span></span></span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-111"></span><span>  </span><span class="hs-keyword">type</span><span> </span><span id="RepK"><span class="annot"><span class="hs-identifier hs-var">RepK</span></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326934"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679326935"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-112"></span><span>    </span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326934"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:$:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">Var1</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="hs-operator hs-type">:*:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">Field</span></span><span> </span><span class="hs-special">(</span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679326935"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><span class="hs-operator hs-type">:$:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">Var0</span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="hs-operator hs-type">:@:</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">Var1</span></span><span class="hs-special">)</span><span>
+</span><span id="line-113"></span><span>
+</span><span id="line-114"></span><span class="hs-comment">-- | Matching for 'AnnSig' is /derived/, not left to the generic default.</span><span>
+</span><span id="line-115"></span><span class="hs-comment">--</span><span>
+</span><span id="line-116"></span><span class="hs-comment">-- The generic default would rebuild the &quot;Generics.Kind&quot; view of every node on</span><span>
+</span><span id="line-117"></span><span class="hs-comment">-- every comparison, and comparing terms is most of what a typechecker does, so</span><span>
+</span><span id="line-118"></span><span class="hs-comment">-- for an annotated signature, where it lands on the hottest path, that is a</span><span>
+</span><span id="line-119"></span><span class="hs-comment">-- measurable cost. 'Data.ZipMatchK.TH.deriveZipMatchK2' generates the</span><span>
+</span><span id="line-120"></span><span class="hs-comment">-- written-out instance instead: the annotation matched with the term zipper (an</span><span>
+</span><span id="line-121"></span><span class="hs-comment">-- annotation is a functor of the term), and the inner signature with both.</span><span>
+</span><span id="line-122"></span><span class="hs-comment">-- Write @deriveZipMatchK2 ''YourAnnSig@ for a bespoke annotated signature.</span><span>
+</span><span id="line-123"></span><span id="local-6989586621679326843"><span id="local-6989586621679326845"><span id="local-6989586621679327352"><span id="local-6989586621679327357"><span class="hs-identifier">deriveZipMatchK2</span><span> </span><span class="hs-special">''</span><span class="hs-identifier">AnnSig</span></span></span></span></span><span>
+</span><span id="line-124"></span><span>
+</span><span id="line-125"></span><span class="hs-comment">-- | An annotated scope-safe term.</span><span>
+</span><span id="line-126"></span><span class="hs-comment">--</span><span>
+</span><span id="line-127"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-128"></span><span class="hs-keyword">type</span><span> </span><span id="AnnAST"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-var">AnnAST</span></a></span></span><span> </span><span id="local-6989586621679327469"><span class="annot"><a href="#local-6989586621679327469"><span class="hs-identifier hs-type">binder</span></a></span></span><span> </span><span id="local-6989586621679327470"><span class="annot"><a href="#local-6989586621679327470"><span class="hs-identifier hs-type">ann</span></a></span></span><span> </span><span id="local-6989586621679327471"><span class="annot"><a href="#local-6989586621679327471"><span class="hs-identifier hs-type">sig</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#AST"><span class="hs-identifier hs-type">AST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327469"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327470"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327471"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-129"></span><span>
+</span><span id="line-130"></span><span class="hs-comment">-- | An annotated scope-safe term under a binder.</span><span>
+</span><span id="line-131"></span><span class="hs-comment">--</span><span>
+</span><span id="line-132"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-133"></span><span class="hs-keyword">type</span><span> </span><span id="AnnScopedAST"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnScopedAST"><span class="hs-identifier hs-var">AnnScopedAST</span></a></span></span><span> </span><span id="local-6989586621679327472"><span class="annot"><a href="#local-6989586621679327472"><span class="hs-identifier hs-type">binder</span></a></span></span><span> </span><span id="local-6989586621679327473"><span class="annot"><a href="#local-6989586621679327473"><span class="hs-identifier hs-type">ann</span></a></span></span><span> </span><span id="local-6989586621679327474"><span class="annot"><a href="#local-6989586621679327474"><span class="hs-identifier hs-type">sig</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#ScopedAST"><span class="hs-identifier hs-type">ScopedAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327472"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327473"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327474"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-134"></span><span>
+</span><span id="line-135"></span><span class="hs-comment">-- | An annotated node.</span><span>
+</span><span id="line-136"></span><span class="hs-comment">--</span><span>
+</span><span id="line-137"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-138"></span><span class="hs-keyword">pattern</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-identifier hs-type">AnnNode</span></a></span><span>
+</span><span id="line-139"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span id="local-6989586621679327001"><span id="local-6989586621679327002"><span id="local-6989586621679327003"><span id="local-6989586621679327004"><span class="annot"><a href="#local-6989586621679327002"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327001"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327002"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327003"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327004"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-140"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679327003"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnScopedAST"><span class="hs-identifier hs-type">AnnScopedAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327001"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327002"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327003"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327004"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327001"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327002"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327003"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327004"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-141"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327001"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327002"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327003"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327004"><span class="hs-identifier hs-type">n</span></a></span></span></span></span></span><span>
+</span><span id="line-142"></span><span class="hs-keyword">pattern</span><span> </span><span id="AnnNode"><span id="%24mAnnNode"><span id="%24bAnnNode"><span class="annot"><span class="annottext">$mAnnNode :: forall {r} {ann :: * -&gt; *} {binder :: S -&gt; S -&gt; *}
+       {sig :: * -&gt; * -&gt; *} {n :: S}.
+AnnAST binder ann sig n
+-&gt; (ann (AnnAST binder ann sig n)
+    -&gt; sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+    -&gt; r)
+-&gt; ((# #) -&gt; r)
+-&gt; r
+$bAnnNode :: forall (ann :: * -&gt; *) (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *)
+       (n :: S).
+ann (AnnAST binder ann sig n)
+-&gt; sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+-&gt; AnnAST binder ann sig n
+</span><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-identifier hs-var hs-var hs-var">AnnNode</span></a></span></span></span></span><span> </span><span class="annot"><a href="#local-6989586621679327477"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327478"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#Node"><span class="hs-identifier hs-type">Node</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnSig"><span class="hs-identifier hs-type">AnnSig</span></a></span><span> </span><span id="local-6989586621679327477"><span class="annot"><a href="#local-6989586621679327477"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span id="local-6989586621679327478"><span class="annot"><a href="#local-6989586621679327478"><span class="hs-identifier hs-var">sig</span></a></span></span><span class="hs-special">)</span><span>
+</span><span id="line-143"></span><span>
+</span><span id="line-144"></span><span class="hs-pragma">{-# COMPLETE</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#Var"><span class="hs-pragma hs-type">Var</span></a></span><span class="hs-pragma">,</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-pragma hs-type">AnnNode</span></a></span><span> </span><span class="hs-pragma">#-}</span><span>
+</span><span id="line-145"></span><span>
+</span><span id="line-146"></span><span class="hs-comment">-- | The annotation of a term, unless it is a variable (which is not a node, so it</span><span>
+</span><span id="line-147"></span><span class="hs-comment">-- carries none).</span><span>
+</span><span id="line-148"></span><span class="hs-comment">--</span><span>
+</span><span id="line-149"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-150"></span><span id="local-6989586621679327017"><span id="local-6989586621679327018"><span id="local-6989586621679327019"><span id="local-6989586621679327020"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#annotationOf"><span class="hs-identifier hs-type">annotationOf</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327017"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327018"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327019"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327020"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Maybe</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="#local-6989586621679327018"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327017"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327018"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327019"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327020"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span></span></span></span></span><span>
+</span><span id="line-151"></span><span id="annotationOf"><span class="annot"><span class="annottext">annotationOf :: forall (binder :: S -&gt; S -&gt; *) (ann :: * -&gt; *) (sig :: * -&gt; * -&gt; *)
+       (n :: S).
+AnnAST binder ann sig n -&gt; Maybe (ann (AnnAST binder ann sig n))
+</span><a href="Control.Monad.Free.Foil.Annotated.html#annotationOf"><span class="hs-identifier hs-var hs-var">annotationOf</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-glyph">\</span><span class="hs-glyph">case</span><span>
+</span><span id="line-152"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#Var"><span class="hs-identifier hs-type">Var</span></a></span><span> </span><span class="annot"><span class="annottext">Name n
+</span><span class="hs-identifier">_</span></span><span>         </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">Maybe (ann (AnnAST binder ann sig n))
+forall a. Maybe a
+</span><span class="hs-identifier hs-var">Nothing</span></span><span>
+</span><span id="line-153"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-identifier hs-type">AnnNode</span></a></span><span> </span><span id="local-6989586621679327481"><span class="annot"><span class="annottext">ann (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327481"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span class="annot"><span class="annottext">sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">ann (AnnAST binder ann sig n)
+-&gt; Maybe (ann (AnnAST binder ann sig n))
+forall a. a -&gt; Maybe a
+</span><span class="hs-identifier hs-var">Just</span></span><span> </span><span class="annot"><span class="annottext">ann (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327481"><span class="hs-identifier hs-var">ann</span></a></span><span>
+</span><span id="line-154"></span><span>
+</span><span id="line-155"></span><span class="hs-comment">-- | List free variables in traversal order, including repeated occurrences</span><span>
+</span><span id="line-156"></span><span class="hs-comment">-- in annotations and bodies. Each pattern contributes its set of free</span><span>
+</span><span id="line-157"></span><span class="hs-comment">-- names once. Use 'freeVarsOf' for a list without duplicates.</span><span>
+</span><span id="line-158"></span><span class="hs-comment">--</span><span>
+</span><span id="line-159"></span><span class="hs-comment">-- @since 0.3.2</span><span>
+</span><span id="line-160"></span><span id="local-6989586621679327026"><span id="local-6989586621679327028"><span id="local-6989586621679327029"><span id="local-6989586621679327032"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier hs-type">freeVarsOfAnnotated</span></a></span><span>
+</span><span id="line-161"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#CoSinkable"><span class="hs-identifier hs-type">Foil.CoSinkable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327026"><span class="hs-identifier hs-type">binder</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifoldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679327028"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679327029"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#PayloadSupport"><span class="hs-identifier hs-type">Foil.PayloadSupport</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Payload"><span class="hs-identifier hs-type">Foil.Payload</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327026"><span class="hs-identifier hs-type">binder</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-162"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnAST"><span class="hs-identifier hs-type">AnnAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327026"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327029"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327028"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327032"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-special">[</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Foil.Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327032"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">]</span></span></span></span></span><span>
+</span><span id="line-163"></span><span id="freeVarsOfAnnotated"><span class="annot"><span class="annottext">freeVarsOfAnnotated :: forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier hs-var hs-var">freeVarsOfAnnotated</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-glyph">\</span><span class="hs-glyph">case</span><span>
+</span><span id="line-164"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#Var"><span class="hs-identifier hs-type">Var</span></a></span><span> </span><span id="local-6989586621679327506"><span class="annot"><span class="annottext">Name n
+</span><a href="#local-6989586621679327506"><span class="hs-identifier hs-var">name</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-special">[</span><span class="annot"><span class="annottext">Name n
+</span><a href="#local-6989586621679327506"><span class="hs-identifier hs-var">name</span></a></span><span class="hs-special">]</span><span>
+</span><span id="line-165"></span><span>  </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnNode"><span class="hs-identifier hs-type">AnnNode</span></a></span><span> </span><span id="local-6989586621679327507"><span class="annot"><span class="annottext">ann (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327507"><span class="hs-identifier hs-var">ann</span></a></span></span><span> </span><span id="local-6989586621679327508"><span class="annot"><span class="annottext">sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327508"><span class="hs-identifier hs-var">sig</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span>
+</span><span id="line-166"></span><span>    </span><span class="annot"><span class="annottext">(AnnAST binder ann sig n -&gt; [Name n])
+-&gt; ann (AnnAST binder ann sig n) -&gt; [Name n]
+forall m a. Monoid m =&gt; (a -&gt; m) -&gt; ann a -&gt; m
+forall (t :: * -&gt; *) m a.
+(Foldable t, Monoid m) =&gt;
+(a -&gt; m) -&gt; t a -&gt; m
+</span><span class="hs-identifier hs-var">foldMap</span></span><span> </span><span class="annot"><span class="annottext">AnnAST binder ann sig n -&gt; [Name n]
+forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier hs-var">freeVarsOfAnnotated</span></a></span><span> </span><span class="annot"><span class="annottext">ann (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327507"><span class="hs-identifier hs-var">ann</span></a></span><span>
+</span><span id="line-167"></span><span>      </span><span class="annot"><span class="annottext">[Name n] -&gt; [Name n] -&gt; [Name n]
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">(AnnScopedAST binder ann sig n -&gt; [Name n])
+-&gt; (AnnAST binder ann sig n -&gt; [Name n])
+-&gt; sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+-&gt; [Name n]
+forall m a b. Monoid m =&gt; (a -&gt; m) -&gt; (b -&gt; m) -&gt; sig a b -&gt; m
+forall (p :: * -&gt; * -&gt; *) m a b.
+(Bifoldable p, Monoid m) =&gt;
+(a -&gt; m) -&gt; (b -&gt; m) -&gt; p a b -&gt; m
+</span><span class="hs-identifier hs-var">bifoldMap</span></span><span> </span><span class="annot"><span class="annottext">AnnScopedAST binder ann sig n -&gt; [Name n]
+forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnScopedAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotatedScoped"><span class="hs-identifier hs-var">freeVarsOfAnnotatedScoped</span></a></span><span> </span><span class="annot"><span class="annottext">AnnAST binder ann sig n -&gt; [Name n]
+forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier hs-var">freeVarsOfAnnotated</span></a></span><span> </span><span class="annot"><span class="annottext">sig (AnnScopedAST binder ann sig n) (AnnAST binder ann sig n)
+</span><a href="#local-6989586621679327508"><span class="hs-identifier hs-var">sig</span></a></span><span>
+</span><span id="line-168"></span><span>
+</span><span id="line-169"></span><span class="hs-comment">-- | The free variables of an annotated scoped term, including those inside</span><span>
+</span><span id="line-170"></span><span class="hs-comment">-- annotations and in the payloads of its binder.</span><span>
+</span><span id="line-171"></span><span id="local-6989586621679327039"><span id="local-6989586621679327040"><span id="local-6989586621679327041"><span id="local-6989586621679327042"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotatedScoped"><span class="hs-identifier hs-type">freeVarsOfAnnotatedScoped</span></a></span><span>
+</span><span id="line-172"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#CoSinkable"><span class="hs-identifier hs-type">Foil.CoSinkable</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327039"><span class="hs-identifier hs-type">binder</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Bifoldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679327040"><span class="hs-identifier hs-type">sig</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foldable</span></span><span> </span><span class="annot"><a href="#local-6989586621679327041"><span class="hs-identifier hs-type">ann</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><a href="Control.Monad.Foil.Internal.html#PayloadSupport"><span class="hs-identifier hs-type">Foil.PayloadSupport</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Payload"><span class="hs-identifier hs-type">Foil.Payload</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327039"><span class="hs-identifier hs-type">binder</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-173"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#AnnScopedAST"><span class="hs-identifier hs-type">AnnScopedAST</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327039"><span class="hs-identifier hs-type">binder</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327041"><span class="hs-identifier hs-type">ann</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327040"><span class="hs-identifier hs-type">sig</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327042"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-special">[</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Foil.Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327042"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">]</span></span></span></span></span><span>
+</span><span id="line-174"></span><span id="freeVarsOfAnnotatedScoped"><span class="annot"><span class="annottext">freeVarsOfAnnotatedScoped :: forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnScopedAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotatedScoped"><span class="hs-identifier hs-var hs-var">freeVarsOfAnnotatedScoped</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Internal.html#ScopedAST"><span class="hs-identifier hs-type">ScopedAST</span></a></span><span> </span><span id="local-6989586621679327521"><span class="annot"><span class="annottext">binder n l
+</span><a href="#local-6989586621679327521"><span class="hs-identifier hs-var">binder</span></a></span></span><span> </span><span id="local-6989586621679327522"><span class="annot"><span class="annottext">AST binder (AnnSig ann sig) l
+</span><a href="#local-6989586621679327522"><span class="hs-identifier hs-var">body</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-175"></span><span>  </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">(forall (i :: S). Payload binder i -&gt; Uses l i -&gt; Uses l i)
+-&gt; (forall (i :: S) (j :: S).
+    NameBinder i j -&gt; Uses l j -&gt; Uses l i)
+-&gt; binder n l
+-&gt; Uses l l
+-&gt; Uses l n
+forall (r :: S -&gt; *) (n :: S) (l :: S).
+(forall (i :: S). Payload binder i -&gt; r i -&gt; r i)
+-&gt; (forall (i :: S) (j :: S). NameBinder i j -&gt; r j -&gt; r i)
+-&gt; binder n l
+-&gt; r l
+-&gt; r n
+forall (pattern :: S -&gt; S -&gt; *) (r :: S -&gt; *) (n :: S) (l :: S).
+CoSinkable pattern =&gt;
+(forall (i :: S). Payload pattern i -&gt; r i -&gt; r i)
+-&gt; (forall (i :: S) (j :: S). NameBinder i j -&gt; r j -&gt; r i)
+-&gt; pattern n l
+-&gt; r l
+-&gt; r n
+</span><a href="Control.Monad.Foil.Internal.html#foldrPattern"><span class="hs-identifier hs-var">Foil.foldrPattern</span></a></span><span> </span><span class="annot"><span class="annottext">Payload binder i -&gt; Uses l i -&gt; Uses l i
+forall (i :: S). Payload binder i -&gt; Uses l i -&gt; Uses l i
+forall {t :: S -&gt; *} {n :: S} {l :: S}.
+PayloadSupport t =&gt;
+t n -&gt; Uses l n -&gt; Uses l n
+</span><a href="#local-6989586621679327524"><span class="hs-identifier hs-var">field</span></a></span><span> </span><span class="annot"><span class="annottext">NameBinder i j -&gt; Uses l j -&gt; Uses l i
+forall (i :: S) (j :: S). NameBinder i j -&gt; Uses l j -&gt; Uses l i
+forall {n :: S} {l :: S} {l :: S}.
+NameBinder n l -&gt; Uses l l -&gt; Uses l n
+</span><a href="#local-6989586621679327526"><span class="hs-identifier hs-var">bind</span></a></span><span> </span><span class="annot"><span class="annottext">binder n l
+</span><a href="#local-6989586621679327521"><span class="hs-identifier hs-var">binder</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; (Name l -&gt; Maybe (Name l)) -&gt; Uses l l
+forall (l :: S) (n :: S).
+NameSet n -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Uses l n
+</span><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-var">Uses</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#emptyNameSet"><span class="hs-identifier hs-var">Foil.emptyNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name l)
+forall a. a -&gt; Maybe a
+</span><span class="hs-identifier hs-var">Just</span></span><span class="hs-special">)</span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-176"></span><span>    </span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-type">Uses</span></a></span><span> </span><span id="local-6989586621679327529"><span class="annot"><span class="annottext">NameSet n
+</span><a href="#local-6989586621679327529"><span class="hs-identifier hs-var">fields</span></a></span></span><span> </span><span id="local-6989586621679327530"><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name n)
+</span><a href="#local-6989586621679327530"><span class="hs-identifier hs-var">leave</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">NameSet n -&gt; [Name n]
+forall (n :: S). NameSet n -&gt; [Name n]
+</span><a href="Control.Monad.Foil.Internal.html#nameSetToList"><span class="hs-identifier hs-var">Foil.nameSetToList</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet n
+</span><a href="#local-6989586621679327529"><span class="hs-identifier hs-var">fields</span></a></span><span> </span><span class="annot"><span class="annottext">[Name n] -&gt; [Name n] -&gt; [Name n]
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">(Name l -&gt; Maybe (Name n)) -&gt; [Name l] -&gt; [Name n]
+forall a b. (a -&gt; Maybe b) -&gt; [a] -&gt; [b]
+</span><span class="hs-identifier hs-var">mapMaybe</span></span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name n)
+</span><a href="#local-6989586621679327530"><span class="hs-identifier hs-var">leave</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">AST binder (AnnSig ann sig) l -&gt; [Name l]
+forall (binder :: S -&gt; S -&gt; *) (sig :: * -&gt; * -&gt; *) (ann :: * -&gt; *)
+       (n :: S).
+(CoSinkable binder, Bifoldable sig, Foldable ann,
+ PayloadSupport (Payload binder)) =&gt;
+AnnAST binder ann sig n -&gt; [Name n]
+</span><a href="Control.Monad.Free.Foil.Annotated.html#freeVarsOfAnnotated"><span class="hs-identifier hs-var">freeVarsOfAnnotated</span></a></span><span> </span><span class="annot"><span class="annottext">AST binder (AnnSig ann sig) l
+</span><a href="#local-6989586621679327522"><span class="hs-identifier hs-var">body</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-177"></span><span>  </span><span class="hs-keyword">where</span><span>
+</span><span id="line-178"></span><span>    </span><span id="local-6989586621679327524"><span class="annot"><span class="annottext">field :: t n -&gt; Uses l n -&gt; Uses l n
+</span><a href="#local-6989586621679327524"><span class="hs-identifier hs-var hs-var">field</span></a></span></span><span> </span><span id="local-6989586621679327536"><span class="annot"><span class="annottext">t n
+</span><a href="#local-6989586621679327536"><span class="hs-identifier hs-var">x</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-type">Uses</span></a></span><span> </span><span id="local-6989586621679327537"><span class="annot"><span class="annottext">NameSet n
+</span><a href="#local-6989586621679327537"><span class="hs-identifier hs-var">fields</span></a></span></span><span> </span><span id="local-6989586621679327538"><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name n)
+</span><a href="#local-6989586621679327538"><span class="hs-identifier hs-var">leave</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">NameSet n -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Uses l n
+forall (l :: S) (n :: S).
+NameSet n -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Uses l n
+</span><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-var">Uses</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">t n -&gt; NameSet n
+forall (n :: S). t n -&gt; NameSet n
+forall (t :: S -&gt; *) (n :: S). PayloadSupport t =&gt; t n -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#payloadSupport"><span class="hs-identifier hs-var">Foil.payloadSupport</span></a></span><span> </span><span class="annot"><span class="annottext">t n
+</span><a href="#local-6989586621679327536"><span class="hs-identifier hs-var">x</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet n -&gt; NameSet n -&gt; NameSet n
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">NameSet n
+</span><a href="#local-6989586621679327537"><span class="hs-identifier hs-var">fields</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name n)
+</span><a href="#local-6989586621679327538"><span class="hs-identifier hs-var">leave</span></a></span><span>
+</span><span id="line-179"></span><span>    </span><span id="local-6989586621679327526"><span class="annot"><span class="annottext">bind :: NameBinder n l -&gt; Uses l l -&gt; Uses l n
+</span><a href="#local-6989586621679327526"><span class="hs-identifier hs-var hs-var">bind</span></a></span></span><span> </span><span id="local-6989586621679327544"><span class="annot"><span class="annottext">NameBinder n l
+</span><a href="#local-6989586621679327544"><span class="hs-identifier hs-var">b</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-type">Uses</span></a></span><span> </span><span id="local-6989586621679327545"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679327545"><span class="hs-identifier hs-var">fields</span></a></span></span><span> </span><span id="local-6989586621679327546"><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name l)
+</span><a href="#local-6989586621679327546"><span class="hs-identifier hs-var">leave</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-180"></span><span>      </span><span class="annot"><span class="annottext">NameSet n -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Uses l n
+forall (l :: S) (n :: S).
+NameSet n -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Uses l n
+</span><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-var">Uses</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameBinder n l -&gt; NameSet l -&gt; NameSet n
+forall (binder :: S -&gt; S -&gt; *) (n :: S) (l :: S).
+CoSinkable binder =&gt;
+binder n l -&gt; NameSet l -&gt; NameSet n
+</span><a href="Control.Monad.Foil.Internal.html#unsinkNameSet"><span class="hs-identifier hs-var">Foil.unsinkNameSet</span></a></span><span> </span><span class="annot"><span class="annottext">NameBinder n l
+</span><a href="#local-6989586621679327544"><span class="hs-identifier hs-var">b</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679327545"><span class="hs-identifier hs-var">fields</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="hs-glyph">\</span><span id="local-6989586621679327548"><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679327548"><span class="hs-identifier hs-var">v</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; Maybe (Name l)
+</span><a href="#local-6989586621679327546"><span class="hs-identifier hs-var">leave</span></a></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><a href="#local-6989586621679327548"><span class="hs-identifier hs-var">v</span></a></span><span> </span><span class="annot"><span class="annottext">Maybe (Name l) -&gt; (Name l -&gt; Maybe (Name n)) -&gt; Maybe (Name n)
+forall a b. Maybe a -&gt; (a -&gt; Maybe b) -&gt; Maybe b
+forall (m :: * -&gt; *) a b. Monad m =&gt; m a -&gt; (a -&gt; m b) -&gt; m b
+</span><span class="hs-operator hs-var">&gt;&gt;=</span></span><span> </span><span class="annot"><span class="annottext">NameBinder n l -&gt; Name l -&gt; Maybe (Name n)
+forall (n :: S) (l :: S).
+NameBinder n l -&gt; Name l -&gt; Maybe (Name n)
+</span><a href="Control.Monad.Foil.Internal.html#unsinkName"><span class="hs-identifier hs-var">Foil.unsinkName</span></a></span><span> </span><span class="annot"><span class="annottext">NameBinder n l
+</span><a href="#local-6989586621679327544"><span class="hs-identifier hs-var">b</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-181"></span><span>
+</span><span id="line-182"></span><span class="hs-comment">-- Collect field names once, preserving the order and multiplicity of</span><span>
+</span><span id="line-183"></span><span class="hs-comment">-- occurrences in the body.</span><span>
+</span><span id="line-184"></span><span class="hs-keyword">data</span><span> </span><span id="Uses"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-var">Uses</span></a></span></span><span> </span><span id="local-6989586621679327068"><span class="annot"><a href="#local-6989586621679327068"><span class="hs-identifier hs-type">l</span></a></span></span><span> </span><span id="local-6989586621679327067"><span class="annot"><a href="#local-6989586621679327067"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span id="Uses"><span class="annot"><a href="Control.Monad.Free.Foil.Annotated.html#Uses"><span class="hs-identifier hs-var">Uses</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#NameSet"><span class="hs-identifier hs-type">Foil.NameSet</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327067"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Foil.Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327068"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Maybe</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Control.Monad.Foil.Internal.html#Name"><span class="hs-identifier hs-type">Foil.Name</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679327067"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span class="hs-special">)</span><span>
+</span><span id="line-185"></span></pre></body></html>

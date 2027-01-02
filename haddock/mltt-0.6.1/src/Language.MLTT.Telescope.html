@@ -1,0 +1,409 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" type="text/css" href="style.css" /><script type="text/javascript" src="highlight.js"></script></head><body><pre><span class="hs-pragma">{-# LANGUAGE DataKinds           #-}</span><span>
+</span><span id="line-2"></span><span class="hs-pragma">{-# LANGUAGE FlexibleContexts    #-}</span><span>
+</span><span id="line-3"></span><span class="hs-pragma">{-# LANGUAGE GADTs               #-}</span><span>
+</span><span id="line-4"></span><span class="hs-pragma">{-# LANGUAGE RankNTypes          #-}</span><span>
+</span><span id="line-5"></span><span class="hs-pragma">{-# LANGUAGE ScopedTypeVariables #-}</span><span>
+</span><span id="line-6"></span><span class="hs-comment">-- | Closing a declaration over its module parameters. For example, in</span><span>
+</span><span id="line-7"></span><span class="hs-comment">-- @(A : &#120140;) (unit : A) (mul : A &#8594; A &#8594; A)@, the definition</span><span>
+</span><span id="line-8"></span><span class="hs-comment">-- @square : A &#8594; A := &#955; x &#8658; mul x x@ needs @A@ and @mul@.</span><span>
+</span><span id="line-9"></span><span class="hs-comment">-- 'discharge' abstracts both its type and its value over these two</span><span>
+</span><span id="line-10"></span><span class="hs-comment">-- parameters in telescope order. 'checkDischarge' compares this list</span><span>
+</span><span id="line-11"></span><span class="hs-comment">-- with an optional @over@ clause.</span><span>
+</span><span id="line-12"></span><span class="hs-keyword">module</span><span> </span><span class="hs-identifier">Language.MLTT.Telescope</span><span> </span><span class="hs-special">(</span><span>
+</span><span id="line-13"></span><span>  </span><span class="hs-keyword">module</span><span> </span><span class="annot"><span class="hs-identifier">Control.Monad.Foil.Telescope</span></span><span class="hs-special">,</span><span>
+</span><span id="line-14"></span><span>  </span><span class="annot"><a href="Language.MLTT.Telescope.html#ParamTelescope"><span class="hs-identifier">ParamTelescope</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-15"></span><span>  </span><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier">Discharged</span></a></span><span> </span><span class="hs-special">(</span><span class="hs-glyph">..</span><span class="hs-special">)</span><span class="hs-special">,</span><span>
+</span><span id="line-16"></span><span>  </span><span class="annot"><a href="Language.MLTT.Telescope.html#discharge"><span class="hs-identifier">discharge</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-17"></span><span>  </span><span class="annot"><a href="Language.MLTT.Telescope.html#checkDischarge"><span class="hs-identifier">checkDischarge</span></a></span><span class="hs-special">,</span><span>
+</span><span id="line-18"></span><span class="hs-special">)</span><span> </span><span class="hs-keyword">where</span><span>
+</span><span id="line-19"></span><span>
+</span><span id="line-20"></span><span class="hs-keyword">import</span><span> </span><span class="hs-keyword">qualified</span><span> </span><span class="annot"><span class="hs-identifier">Control.Monad.Foil</span></span><span>           </span><span class="hs-keyword">as</span><span> </span><span class="annot"><span class="hs-identifier">Foil</span></span><span>
+</span><span id="line-21"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Control.Monad.Foil.Restriction</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">restrictToAll</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier">supportOf</span></span><span class="hs-special">)</span><span>
+</span><span id="line-22"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Control.Monad.Foil.Telescope</span></span><span>
+</span><span id="line-23"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.List</span></span><span>                    </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">intercalate</span></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier">sort</span></span><span class="hs-special">)</span><span>
+</span><span id="line-24"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><span class="hs-identifier">Data.Maybe</span></span><span>                   </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier">fromMaybe</span></span><span class="hs-special">)</span><span>
+</span><span id="line-25"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html"><span class="hs-identifier">Language.MLTT.Impl.Generated</span></a></span><span>
+</span><span id="line-26"></span><span class="hs-keyword">import</span><span>           </span><span class="annot"><a href="Language.MLTT.Resolve.html"><span class="hs-identifier">Language.MLTT.Resolve</span></a></span><span>        </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Resolve.html#prettyVarIdent"><span class="hs-identifier">prettyVarIdent</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-27"></span><span class="hs-keyword">import</span><span> </span><span class="hs-keyword">qualified</span><span> </span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html"><span class="hs-identifier">Language.MLTT.Syntax.Abs</span></a></span><span>     </span><span class="hs-keyword">as</span><span> </span><span class="annot"><span class="hs-identifier">Raw</span></span><span>
+</span><span id="line-28"></span><span>
+</span><span id="line-29"></span><span class="annot"><span class="hs-comment">-- | A module\'s parameters: the labels are spellings, the payloads are types.</span></span><span>
+</span><span id="line-30"></span><span class="hs-keyword">type</span><span> </span><span id="ParamTelescope"><span class="annot"><a href="Language.MLTT.Telescope.html#ParamTelescope"><span class="hs-identifier hs-var">ParamTelescope</span></a></span></span><span> </span><span id="local-6989586621679474596"><span class="annot"><a href="#local-6989586621679474596"><span class="hs-identifier hs-type">a</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Telescope</span></span><span> </span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#VarIdent"><span class="hs-identifier hs-type">Raw.VarIdent</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474596"><span class="hs-identifier hs-type">a</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-31"></span><span>
+</span><span id="line-32"></span><span class="annot"><span class="hs-comment">-- | A declaration after being closed over the module's parameters.</span></span><span>
+</span><span id="line-33"></span><span class="hs-keyword">data</span><span> </span><span id="Discharged"><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-var">Discharged</span></a></span></span><span> </span><span id="local-6989586621679474448"><span class="annot"><a href="#local-6989586621679474448"><span class="hs-identifier hs-type">a</span></a></span></span><span> </span><span id="local-6989586621679474449"><span class="annot"><a href="#local-6989586621679474449"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span id="Discharged"><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-var">Discharged</span></a></span></span><span>
+</span><span id="line-34"></span><span>  </span><span class="hs-special">{</span><span> </span><span id="dischargedType"><span class="annot"><span class="annottext">forall a (n :: S). Discharged a n -&gt; Term' a n
+</span><a href="Language.MLTT.Telescope.html#dischargedType"><span class="hs-identifier hs-var hs-var">dischargedType</span></a></span></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474448"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474449"><span class="hs-identifier hs-type">n</span></a></span><span>
+</span><span id="line-35"></span><span>    </span><span class="annot"><span class="hs-comment">-- ^ The type, wrapped in a @&#928;@ for each parameter kept.</span></span><span>
+</span><span id="line-36"></span><span>  </span><span class="hs-special">,</span><span> </span><span id="dischargedValue"><span class="annot"><span class="annottext">forall a (n :: S). Discharged a n -&gt; Term' a n
+</span><a href="Language.MLTT.Telescope.html#dischargedValue"><span class="hs-identifier hs-var hs-var">dischargedValue</span></a></span></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474448"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474449"><span class="hs-identifier hs-type">n</span></a></span><span>
+</span><span id="line-37"></span><span>    </span><span class="annot"><span class="hs-comment">-- ^ The value, wrapped in a @&#955;@ for each parameter kept.</span></span><span>
+</span><span id="line-38"></span><span>  </span><span class="hs-special">,</span><span> </span><span id="dischargedOver"><span class="annot"><span class="annottext">forall a (n :: S). Discharged a n -&gt; [VarIdent]
+</span><a href="Language.MLTT.Telescope.html#dischargedOver"><span class="hs-identifier hs-var hs-var">dischargedOver</span></a></span></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-special">[</span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#VarIdent"><span class="hs-identifier hs-type">Raw.VarIdent</span></a></span><span class="hs-special">]</span><span>
+</span><span id="line-39"></span><span>    </span><span class="annot"><span class="hs-comment">-- ^ Which parameters those were, outermost first.</span></span><span>
+</span><span id="line-40"></span><span>  </span><span class="hs-special">}</span><span>
+</span><span id="line-41"></span><span>
+</span><span id="line-42"></span><span class="hs-comment">-- | Close a checked declaration over a given set of the module's parameters.</span><span>
+</span><span id="line-43"></span><span class="hs-comment">--</span><span>
+</span><span id="line-44"></span><span class="hs-comment">-- The type and the value are closed over together, over the same parameters,</span><span>
+</span><span id="line-45"></span><span class="hs-comment">-- since @f : T@ and @f := v@ have to stay a matching pair: if only the value</span><span>
+</span><span id="line-46"></span><span class="hs-comment">-- mentions a parameter, the type still gains a (non-dependent) @&#928;@ for it.</span><span>
+</span><span id="line-47"></span><span class="hs-comment">--</span><span>
+</span><span id="line-48"></span><span class="hs-comment">-- Given 'Nothing', the set is the computed one and the result is a 'Right'.</span><span>
+</span><span id="line-49"></span><span class="hs-comment">-- Given a /declared/ set, 'Left' lists the missing parameters in telescope</span><span>
+</span><span id="line-50"></span><span class="hs-comment">-- order. This includes dependencies of parameters kept explicitly. For</span><span>
+</span><span id="line-51"></span><span class="hs-comment">-- example, keeping @x@ from @(A : &#120140;) (x : A)@ requires @A@ even when the</span><span>
+</span><span id="line-52"></span><span class="hs-comment">-- declaration itself is closed.</span><span>
+</span><span id="line-53"></span><span class="annot"><a href="Language.MLTT.Telescope.html#discharge"><span class="hs-identifier hs-type">discharge</span></a></span><span>
+</span><span id="line-54"></span><span>  </span><span class="hs-glyph">::</span><span> </span><span class="hs-keyword">forall</span><span> </span><span id="local-6989586621679474461"><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span></span><span> </span><span id="local-6989586621679474458"><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span></span><span> </span><span id="local-6989586621679474460"><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span></span><span class="hs-operator">.</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Foil.Distinct</span></span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.Distinct</span></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-55"></span><span>  </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span>                        </span><span class="annot"><span class="hs-comment">-- ^ The position to put on the abstractions introduced.</span></span><span>
+</span><span id="line-56"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.Scope</span></span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span>             </span><span class="annot"><span class="hs-comment">-- ^ The module's scope, which the result lives in.</span></span><span>
+</span><span id="line-57"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.FreshPattern</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Telescope.html#ParamTelescope"><span class="hs-identifier hs-type">ParamTelescope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span>
+</span><span id="line-58"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Maybe</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Foil.NameSet</span></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span>   </span><span class="annot"><span class="hs-comment">-- ^ A declared set of parameters, if there is one.</span></span><span>
+</span><span id="line-59"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span>                </span><span class="annot"><span class="hs-comment">-- ^ The declaration's type, checked with parameters in scope.</span></span><span>
+</span><span id="line-60"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span>                </span><span class="annot"><span class="hs-comment">-- ^ Its value, likewise.</span></span><span>
+</span><span id="line-61"></span><span>  </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">[</span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#VarIdent"><span class="hs-identifier hs-type">Raw.VarIdent</span></a></span><span class="hs-special">]</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-type">Discharged</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-62"></span><span id="discharge"><span class="annot"><span class="annottext">discharge :: forall a (n :: S) (l :: S).
+(Distinct n, Distinct l) =&gt;
+a
+-&gt; Scope n
+-&gt; FreshPattern (ParamTelescope a) n l
+-&gt; Maybe (NameSet l)
+-&gt; Term' a l
+-&gt; Term' a l
+-&gt; Either [VarIdent] (Discharged a n)
+</span><a href="Language.MLTT.Telescope.html#discharge"><span class="hs-identifier hs-var hs-var">discharge</span></a></span></span><span> </span><span id="local-6989586621679474627"><span class="annot"><span class="annottext">a
+</span><a href="#local-6989586621679474627"><span class="hs-identifier hs-var">loc</span></a></span></span><span> </span><span id="local-6989586621679474628"><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679474628"><span class="hs-identifier hs-var">scope</span></a></span></span><span> </span><span id="local-6989586621679474629"><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l
+</span><a href="#local-6989586621679474629"><span class="hs-identifier hs-var">fresh</span></a></span></span><span> </span><span id="local-6989586621679474630"><span class="annot"><span class="annottext">Maybe (NameSet l)
+</span><a href="#local-6989586621679474630"><span class="hs-identifier hs-var">declared</span></a></span></span><span> </span><span id="local-6989586621679474631"><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474631"><span class="hs-identifier hs-var">ty</span></a></span></span><span> </span><span id="local-6989586621679474632"><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474632"><span class="hs-identifier hs-var">value</span></a></span></span><span>
+</span><span id="line-63"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Just</span></span><span> </span><span id="local-6989586621679474633"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474633"><span class="hs-identifier hs-var">keep</span></a></span></span><span> </span><span class="hs-glyph">&lt;-</span><span> </span><span class="annot"><span class="annottext">Maybe (NameSet l)
+</span><a href="#local-6989586621679474630"><span class="hs-identifier hs-var">declared</span></a></span><span class="hs-special">,</span><span> </span><span id="local-6989586621679474634"><span class="annot"><span class="annottext">omitted :: [VarIdent]
+</span><a href="#local-6989586621679474634"><span class="hs-identifier hs-var">omitted</span></a></span></span><span class="hs-glyph">@</span><span class="hs-special">(</span><span class="annot"><span class="annottext">VarIdent
+</span><span class="hs-identifier">_</span></span><span> </span><span class="annot"><span class="hs-glyph hs-type">:</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><span class="hs-identifier">_</span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">&lt;-</span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; [VarIdent]
+</span><a href="#local-6989586621679474635"><span class="hs-identifier hs-var">missing</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474633"><span class="hs-identifier hs-var">keep</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; Either [VarIdent] (Discharged a n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474634"><span class="hs-identifier hs-var">omitted</span></a></span><span>
+</span><span id="line-64"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Bool
+</span><span class="hs-identifier hs-var">otherwise</span></span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-65"></span><span>      </span><span class="hs-keyword">case</span><span> </span><span class="annot"><span class="annottext">Scope n
+-&gt; FreshPattern (ParamTelescope a) n l
+-&gt; NameSet l
+-&gt; (forall (m :: S).
+    (DExt n m, DExt m l) =&gt;
+    FreshPattern (ParamTelescope a) n m
+    -&gt; Scope m -&gt; Either (NameSet l) (Discharged a n))
+-&gt; Either
+     (MissingDependencies l) (Either (NameSet l) (Discharged a n))
+forall label (e :: S -&gt; *) (n :: S) (l :: S) r.
+(Distinct n, Restrictable e) =&gt;
+Scope n
+-&gt; FreshPattern (Telescope label e) n l
+-&gt; NameSet l
+-&gt; (forall (m :: S).
+    (DExt n m, DExt m l) =&gt;
+    FreshPattern (Telescope label e) n m -&gt; Scope m -&gt; r)
+-&gt; Either (MissingDependencies l) r
+</span><span class="hs-identifier hs-var">withThinned</span></span><span> </span><span class="annot"><span class="annottext">Scope n
+</span><a href="#local-6989586621679474628"><span class="hs-identifier hs-var">scope</span></a></span><span> </span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l
+</span><a href="#local-6989586621679474629"><span class="hs-identifier hs-var">fresh</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; Maybe (NameSet l) -&gt; NameSet l
+forall a. a -&gt; Maybe a -&gt; a
+</span><span class="hs-identifier hs-var">fromMaybe</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474637"><span class="hs-identifier hs-var">needed</span></a></span><span> </span><span class="annot"><span class="annottext">Maybe (NameSet l)
+</span><a href="#local-6989586621679474630"><span class="hs-identifier hs-var">declared</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n m
+-&gt; Scope m -&gt; Either (NameSet l) (Discharged a n)
+forall (m :: S).
+DExt m l =&gt;
+FreshPattern (ParamTelescope a) n m
+-&gt; Scope m -&gt; Either (NameSet l) (Discharged a n)
+forall (m :: S).
+(DExt n m, DExt m l) =&gt;
+FreshPattern (ParamTelescope a) n m
+-&gt; Scope m -&gt; Either (NameSet l) (Discharged a n)
+</span><a href="#local-6989586621679474638"><span class="hs-identifier hs-var">build</span></a></span><span> </span><span class="hs-keyword">of</span><span>
+</span><span id="line-66"></span><span>        </span><span class="annot"><span class="hs-identifier hs-type">Left</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">MissingDependencies</span></span><span> </span><span class="annot"><span class="annottext">Name l
+</span><span class="hs-identifier">_</span></span><span> </span><span id="local-6989586621679474643"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474643"><span class="hs-identifier hs-var">xs</span></a></span></span><span class="hs-special">)</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; Either [VarIdent] (Discharged a n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">NameSet l -&gt; [VarIdent]
+</span><a href="#local-6989586621679474644"><span class="hs-identifier hs-var">labels</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474643"><span class="hs-identifier hs-var">xs</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-67"></span><span>        </span><span class="annot"><span class="hs-identifier hs-type">Right</span></span><span> </span><span id="local-6989586621679474645"><span class="annot"><span class="annottext">Either (NameSet l) (Discharged a n)
+</span><a href="#local-6989586621679474645"><span class="hs-identifier hs-var">result</span></a></span></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="annottext">(NameSet l -&gt; Either [VarIdent] (Discharged a n))
+-&gt; (Discharged a n -&gt; Either [VarIdent] (Discharged a n))
+-&gt; Either (NameSet l) (Discharged a n)
+-&gt; Either [VarIdent] (Discharged a n)
+forall a c b. (a -&gt; c) -&gt; (b -&gt; c) -&gt; Either a b -&gt; c
+</span><span class="hs-identifier hs-var">either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">[VarIdent] -&gt; Either [VarIdent] (Discharged a n)
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">([VarIdent] -&gt; Either [VarIdent] (Discharged a n))
+-&gt; (NameSet l -&gt; [VarIdent])
+-&gt; NameSet l
+-&gt; Either [VarIdent] (Discharged a n)
+forall b c a. (b -&gt; c) -&gt; (a -&gt; b) -&gt; a -&gt; c
+</span><span class="hs-operator hs-var">.</span></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; [VarIdent]
+</span><a href="#local-6989586621679474644"><span class="hs-identifier hs-var">labels</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">Discharged a n -&gt; Either [VarIdent] (Discharged a n)
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="annot"><span class="annottext">Either (NameSet l) (Discharged a n)
+</span><a href="#local-6989586621679474645"><span class="hs-identifier hs-var">result</span></a></span><span>
+</span><span id="line-68"></span><span>  </span><span class="hs-keyword">where</span><span>
+</span><span id="line-69"></span><span>    </span><span id="local-6989586621679474648"><span class="annot"><span class="annottext">roots :: NameSet l
+</span><a href="#local-6989586621679474648"><span class="hs-identifier hs-var hs-var">roots</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Term' a l -&gt; NameSet l
+forall (l :: S). AST (Pattern' a) (Term'Sig a) l -&gt; NameSet l
+forall (e :: S -&gt; *) (l :: S). Restrictable e =&gt; e l -&gt; NameSet l
+</span><span class="hs-identifier hs-var">supportOf</span></span><span> </span><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474631"><span class="hs-identifier hs-var">ty</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; NameSet l
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">Term' a l -&gt; NameSet l
+forall (l :: S). AST (Pattern' a) (Term'Sig a) l -&gt; NameSet l
+forall (e :: S -&gt; *) (l :: S). Restrictable e =&gt; e l -&gt; NameSet l
+</span><span class="hs-identifier hs-var">supportOf</span></span><span> </span><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474632"><span class="hs-identifier hs-var">value</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; NameSet l -&gt; NameSet l
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">NameSet l -&gt; Maybe (NameSet l) -&gt; NameSet l
+forall a. a -&gt; Maybe a -&gt; a
+</span><span class="hs-identifier hs-var">fromMaybe</span></span><span> </span><span class="annot"><span class="annottext">NameSet l
+forall (n :: S). NameSet n
+</span><span class="hs-identifier hs-var">Foil.emptyNameSet</span></span><span> </span><span class="annot"><span class="annottext">Maybe (NameSet l)
+</span><a href="#local-6989586621679474630"><span class="hs-identifier hs-var">declared</span></a></span><span>
+</span><span id="line-70"></span><span>    </span><span id="local-6989586621679474637"><span class="annot"><span class="annottext">needed :: NameSet l
+</span><a href="#local-6989586621679474637"><span class="hs-identifier hs-var hs-var">needed</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Selection n l -&gt; NameSet l
+forall (n :: S) (l :: S). Selection n l -&gt; NameSet l
+</span><span class="hs-identifier hs-var">selected</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l -&gt; NameSet l -&gt; Selection n l
+forall label (e :: S -&gt; *) (n :: S) (l :: S).
+(Distinct n, Restrictable e) =&gt;
+FreshPattern (Telescope label e) n l -&gt; NameSet l -&gt; Selection n l
+</span><span class="hs-identifier hs-var">closeSelection</span></span><span> </span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l
+</span><a href="#local-6989586621679474629"><span class="hs-identifier hs-var">fresh</span></a></span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474648"><span class="hs-identifier hs-var">roots</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-71"></span><span>
+</span><span id="line-72"></span><span>    </span><span id="local-6989586621679474652"><span class="annot"><span class="annottext">params :: [Param VarIdent (Term' a) l]
+</span><a href="#local-6989586621679474652"><span class="hs-identifier hs-var hs-var">params</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Telescope VarIdent (Term' a) n l -&gt; [Param VarIdent (Term' a) l]
+forall (e :: S -&gt; *) (l :: S) label (n :: S).
+(Sinkable e, Distinct l) =&gt;
+Telescope label e n l -&gt; [Param label e l]
+</span><span class="hs-identifier hs-var">telescopeParams</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l
+-&gt; Telescope VarIdent (Term' a) n l
+forall (p :: S -&gt; S -&gt; *) (n :: S) (l :: S).
+FreshPattern p n l -&gt; p n l
+</span><span class="hs-identifier hs-var">Foil.patternOf</span></span><span> </span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n l
+</span><a href="#local-6989586621679474629"><span class="hs-identifier hs-var">fresh</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-73"></span><span>    </span><span id="local-6989586621679474644"><span class="annot"><span class="annottext">labels :: NameSet l -&gt; [VarIdent]
+</span><a href="#local-6989586621679474644"><span class="hs-identifier hs-var hs-var">labels</span></a></span></span><span> </span><span id="local-6989586621679474655"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474655"><span class="hs-identifier hs-var">xs</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="hs-special">[</span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l -&gt; VarIdent
+forall label (e :: S -&gt; *) (l :: S). Param label e l -&gt; label
+</span><span class="hs-identifier hs-var">paramLabel</span></span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474657"><span class="hs-identifier hs-var">p</span></a></span><span> </span><span class="hs-glyph">|</span><span> </span><span id="local-6989586621679474657"><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474657"><span class="hs-identifier hs-var">p</span></a></span></span><span> </span><span class="hs-glyph">&lt;-</span><span> </span><span class="annot"><span class="annottext">[Param VarIdent (Term' a) l]
+</span><a href="#local-6989586621679474652"><span class="hs-identifier hs-var">params</span></a></span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; Bool
+forall (n :: S). Name n -&gt; NameSet n -&gt; Bool
+</span><span class="hs-identifier hs-var">Foil.nameSetMember</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l -&gt; Name l
+forall label (e :: S -&gt; *) (l :: S). Param label e l -&gt; Name l
+</span><span class="hs-identifier hs-var">paramName</span></span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474657"><span class="hs-identifier hs-var">p</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474655"><span class="hs-identifier hs-var">xs</span></a></span><span class="hs-special">]</span><span>
+</span><span id="line-74"></span><span>    </span><span id="local-6989586621679474635"><span class="annot"><span class="annottext">missing :: NameSet l -&gt; [VarIdent]
+</span><a href="#local-6989586621679474635"><span class="hs-identifier hs-var hs-var">missing</span></a></span></span><span> </span><span id="local-6989586621679474660"><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474660"><span class="hs-identifier hs-var">keep</span></a></span></span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-75"></span><span>      </span><span class="hs-special">[</span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l -&gt; VarIdent
+forall label (e :: S -&gt; *) (l :: S). Param label e l -&gt; label
+</span><span class="hs-identifier hs-var">paramLabel</span></span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474661"><span class="hs-identifier hs-var">p</span></a></span><span>
+</span><span id="line-76"></span><span>      </span><span class="hs-glyph">|</span><span> </span><span id="local-6989586621679474661"><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474661"><span class="hs-identifier hs-var">p</span></a></span></span><span> </span><span class="hs-glyph">&lt;-</span><span> </span><span class="annot"><span class="annottext">[Param VarIdent (Term' a) l]
+</span><a href="#local-6989586621679474652"><span class="hs-identifier hs-var">params</span></a></span><span>
+</span><span id="line-77"></span><span>      </span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; Bool
+forall (n :: S). Name n -&gt; NameSet n -&gt; Bool
+</span><span class="hs-identifier hs-var">Foil.nameSetMember</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l -&gt; Name l
+forall label (e :: S -&gt; *) (l :: S). Param label e l -&gt; Name l
+</span><span class="hs-identifier hs-var">paramName</span></span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474661"><span class="hs-identifier hs-var">p</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474637"><span class="hs-identifier hs-var">needed</span></a></span><span>
+</span><span id="line-78"></span><span>      </span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">Bool -&gt; Bool
+</span><span class="hs-identifier hs-var">not</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Name l -&gt; NameSet l -&gt; Bool
+forall (n :: S). Name n -&gt; NameSet n -&gt; Bool
+</span><span class="hs-identifier hs-var">Foil.nameSetMember</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l -&gt; Name l
+forall label (e :: S -&gt; *) (l :: S). Param label e l -&gt; Name l
+</span><span class="hs-identifier hs-var">paramName</span></span><span> </span><span class="annot"><span class="annottext">Param VarIdent (Term' a) l
+</span><a href="#local-6989586621679474661"><span class="hs-identifier hs-var">p</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">NameSet l
+</span><a href="#local-6989586621679474660"><span class="hs-identifier hs-var">keep</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-79"></span><span>      </span><span class="hs-special">]</span><span>
+</span><span id="line-80"></span><span>
+</span><span id="line-81"></span><span>    </span><span id="local-6989586621679474503"><span class="annot"><a href="#local-6989586621679474638"><span class="hs-identifier hs-type">build</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.DExt</span></span><span> </span><span class="annot"><a href="#local-6989586621679474503"><span class="hs-identifier hs-type">m</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span> </span><span class="hs-glyph">=&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.FreshPattern</span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Telescope.html#ParamTelescope"><span class="hs-identifier hs-type">ParamTelescope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474503"><span class="hs-identifier hs-type">m</span></a></span><span>
+</span><span id="line-82"></span><span>          </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Foil.Scope</span></span><span> </span><span class="annot"><a href="#local-6989586621679474503"><span class="hs-identifier hs-type">m</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">Foil.NameSet</span></span><span> </span><span class="annot"><a href="#local-6989586621679474460"><span class="hs-identifier hs-type">l</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-type">Discharged</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474458"><span class="hs-identifier hs-type">n</span></a></span><span class="hs-special">)</span></span><span>
+</span><span id="line-83"></span><span>    </span><span id="local-6989586621679474638"><span class="annot"><span class="annottext">build :: forall (m :: S).
+DExt m l =&gt;
+FreshPattern (ParamTelescope a) n m
+-&gt; Scope m -&gt; Either (NameSet l) (Discharged a n)
+</span><a href="#local-6989586621679474638"><span class="hs-identifier hs-var hs-var">build</span></a></span></span><span> </span><span id="local-6989586621679474672"><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n m
+</span><a href="#local-6989586621679474672"><span class="hs-identifier hs-var">kept</span></a></span></span><span> </span><span id="local-6989586621679474673"><span class="annot"><span class="annottext">Scope m
+</span><a href="#local-6989586621679474673"><span class="hs-identifier hs-var">smaller</span></a></span></span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-84"></span><span>      </span><span class="annot"><span class="annottext">ParamTelescope a n m -&gt; Term' a m -&gt; Term' a m -&gt; Discharged a n
+forall (i :: S) (m :: S).
+ParamTelescope a i m -&gt; Term' a m -&gt; Term' a m -&gt; Discharged a i
+</span><a href="#local-6989586621679474674"><span class="hs-identifier hs-var">abstract</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n m -&gt; ParamTelescope a n m
+forall (p :: S -&gt; S -&gt; *) (n :: S) (l :: S).
+FreshPattern p n l -&gt; p n l
+</span><span class="hs-identifier hs-var">Foil.patternOf</span></span><span> </span><span class="annot"><span class="annottext">FreshPattern (ParamTelescope a) n m
+</span><a href="#local-6989586621679474672"><span class="hs-identifier hs-var">kept</span></a></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">(Term' a m -&gt; Term' a m -&gt; Discharged a n)
+-&gt; Either (NameSet l) (Term' a m)
+-&gt; Either (NameSet l) (Term' a m -&gt; Discharged a n)
+forall (f :: * -&gt; *) a b. Functor f =&gt; (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;$&gt;</span></span><span> </span><span class="annot"><span class="annottext">Scope m -&gt; Term' a l -&gt; Either (NameSet l) (Term' a m)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+(Restrictable e, DExt n l) =&gt;
+Scope n -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><span class="hs-identifier hs-var">restrictToAll</span></span><span> </span><span class="annot"><span class="annottext">Scope m
+</span><a href="#local-6989586621679474673"><span class="hs-identifier hs-var">smaller</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474631"><span class="hs-identifier hs-var">ty</span></a></span><span> </span><span class="annot"><span class="annottext">Either (NameSet l) (Term' a m -&gt; Discharged a n)
+-&gt; Either (NameSet l) (Term' a m)
+-&gt; Either (NameSet l) (Discharged a n)
+forall a b.
+Either (NameSet l) (a -&gt; b)
+-&gt; Either (NameSet l) a -&gt; Either (NameSet l) b
+forall (f :: * -&gt; *) a b. Applicative f =&gt; f (a -&gt; b) -&gt; f a -&gt; f b
+</span><span class="hs-operator hs-var">&lt;*&gt;</span></span><span> </span><span class="annot"><span class="annottext">Scope m -&gt; Term' a l -&gt; Either (NameSet l) (Term' a m)
+forall (e :: S -&gt; *) (n :: S) (l :: S).
+(Restrictable e, DExt n l) =&gt;
+Scope n -&gt; e l -&gt; Either (NameSet l) (e n)
+</span><span class="hs-identifier hs-var">restrictToAll</span></span><span> </span><span class="annot"><span class="annottext">Scope m
+</span><a href="#local-6989586621679474673"><span class="hs-identifier hs-var">smaller</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a l
+</span><a href="#local-6989586621679474632"><span class="hs-identifier hs-var">value</span></a></span><span>
+</span><span id="line-85"></span><span>
+</span><span id="line-86"></span><span>    </span><span class="hs-comment">-- Each parameter type already belongs to the prefix before its binder.</span><span>
+</span><span id="line-87"></span><span>    </span><span id="local-6989586621679474540"><span id="local-6989586621679474541"><span class="annot"><a href="#local-6989586621679474674"><span class="hs-identifier hs-type">abstract</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Language.MLTT.Telescope.html#ParamTelescope"><span class="hs-identifier hs-type">ParamTelescope</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474540"><span class="hs-identifier hs-type">i</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474541"><span class="hs-identifier hs-type">m</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474541"><span class="hs-identifier hs-type">m</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Language.MLTT.Impl.Generated.html#Term%27"><span class="hs-identifier hs-type">Term'</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474541"><span class="hs-identifier hs-type">m</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-type">Discharged</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474461"><span class="hs-identifier hs-type">a</span></a></span><span> </span><span class="annot"><a href="#local-6989586621679474540"><span class="hs-identifier hs-type">i</span></a></span></span></span><span>
+</span><span id="line-88"></span><span>    </span><span id="local-6989586621679474674"><span class="annot"><span class="annottext">abstract :: forall (i :: S) (m :: S).
+ParamTelescope a i m -&gt; Term' a m -&gt; Term' a m -&gt; Discharged a i
+</span><a href="#local-6989586621679474674"><span class="hs-identifier hs-var hs-var">abstract</span></a></span></span><span> </span><span class="annot"><span class="annottext">Telescope VarIdent (Term' a) i m
+</span><span class="hs-identifier hs-var">TelescopeEmpty</span></span><span> </span><span id="local-6989586621679474678"><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474678"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span id="local-6989586621679474679"><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474679"><span class="hs-identifier hs-var">v</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Term' a i -&gt; Term' a i -&gt; [VarIdent] -&gt; Discharged a i
+forall a (n :: S).
+Term' a n -&gt; Term' a n -&gt; [VarIdent] -&gt; Discharged a n
+</span><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-var">Discharged</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a i
+Term' a m
+</span><a href="#local-6989586621679474678"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a i
+Term' a m
+</span><a href="#local-6989586621679474679"><span class="hs-identifier hs-var">v</span></a></span><span> </span><span class="hs-special">[</span><span class="hs-special">]</span><span>
+</span><span id="line-89"></span><span>    </span><span class="annot"><a href="#local-6989586621679474674"><span class="hs-identifier hs-var">abstract</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="hs-identifier hs-type">TelescopeCons</span></span><span> </span><span id="local-6989586621679474681"><span class="annot"><span class="annottext">VarIdent
+</span><a href="#local-6989586621679474681"><span class="hs-identifier hs-var">name</span></a></span></span><span> </span><span id="local-6989586621679474682"><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474682"><span class="hs-identifier hs-var">domain</span></a></span></span><span> </span><span id="local-6989586621679474683"><span class="annot"><span class="annottext">NameBinder i i
+</span><a href="#local-6989586621679474683"><span class="hs-identifier hs-var">binder</span></a></span></span><span> </span><span id="local-6989586621679474684"><span class="annot"><span class="annottext">Telescope VarIdent (Term' a) i m
+</span><a href="#local-6989586621679474684"><span class="hs-identifier hs-var">rest</span></a></span></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679474685"><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474685"><span class="hs-identifier hs-var">t</span></a></span></span><span> </span><span id="local-6989586621679474686"><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474686"><span class="hs-identifier hs-var">v</span></a></span></span><span> </span><span class="hs-glyph">=</span><span>
+</span><span id="line-90"></span><span>      </span><span class="hs-keyword">let</span><span> </span><span class="annot"><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-type">Discharged</span></a></span><span> </span><span id="local-6989586621679474687"><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474687"><span class="hs-identifier hs-var">t'</span></a></span></span><span> </span><span id="local-6989586621679474688"><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474688"><span class="hs-identifier hs-var">v'</span></a></span></span><span> </span><span id="local-6989586621679474689"><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474689"><span class="hs-identifier hs-var">names</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">Telescope VarIdent (Term' a) i m
+-&gt; Term' a m -&gt; Term' a m -&gt; Discharged a i
+forall (i :: S) (m :: S).
+ParamTelescope a i m -&gt; Term' a m -&gt; Term' a m -&gt; Discharged a i
+</span><a href="#local-6989586621679474674"><span class="hs-identifier hs-var">abstract</span></a></span><span> </span><span class="annot"><span class="annottext">Telescope VarIdent (Term' a) i m
+</span><a href="#local-6989586621679474684"><span class="hs-identifier hs-var">rest</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474685"><span class="hs-identifier hs-var">t</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a m
+</span><a href="#local-6989586621679474686"><span class="hs-identifier hs-var">v</span></a></span><span>
+</span><span id="line-91"></span><span>          </span><span id="local-6989586621679474690"><span class="annot"><span class="annottext">pat :: Pattern' a i i
+</span><a href="#local-6989586621679474690"><span class="hs-identifier hs-var hs-var">pat</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">a -&gt; NameBinder i i -&gt; Pattern' a i i
+forall a (o :: S) (i :: S). a -&gt; NameBinder o i -&gt; Pattern' a o i
+</span><a href="Language.MLTT.Impl.Generated.html#PatternVar"><span class="hs-identifier hs-var">PatternVar</span></a></span><span> </span><span class="annot"><span class="annottext">a
+</span><a href="#local-6989586621679474627"><span class="hs-identifier hs-var">loc</span></a></span><span> </span><span class="annot"><span class="annottext">NameBinder i i
+</span><a href="#local-6989586621679474683"><span class="hs-identifier hs-var">binder</span></a></span><span>
+</span><span id="line-92"></span><span>      </span><span class="hs-keyword">in</span><span> </span><span class="annot"><span class="annottext">Term' a i -&gt; Term' a i -&gt; [VarIdent] -&gt; Discharged a i
+forall a (n :: S).
+Term' a n -&gt; Term' a n -&gt; [VarIdent] -&gt; Discharged a n
+</span><a href="Language.MLTT.Telescope.html#Discharged"><span class="hs-identifier hs-var">Discharged</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">a -&gt; Term' a i -&gt; Pattern' a i i -&gt; Term' a i -&gt; Term' a i
+forall a (o :: S) (i :: S).
+a -&gt; Term' a o -&gt; Pattern' a o i -&gt; Term' a i -&gt; Term' a o
+</span><a href="Language.MLTT.Impl.Generated.html#Pi"><span class="hs-identifier hs-var">Pi</span></a></span><span> </span><span class="annot"><span class="annottext">a
+</span><a href="#local-6989586621679474627"><span class="hs-identifier hs-var">loc</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474682"><span class="hs-identifier hs-var">domain</span></a></span><span> </span><span class="annot"><span class="annottext">Pattern' a i i
+</span><a href="#local-6989586621679474690"><span class="hs-identifier hs-var">pat</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474687"><span class="hs-identifier hs-var">t'</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">a -&gt; Pattern' a i i -&gt; Term' a i -&gt; Term' a i
+forall a (o :: S) (i :: S).
+a -&gt; Pattern' a o i -&gt; Term' a i -&gt; Term' a o
+</span><a href="Language.MLTT.Impl.Generated.html#Lam"><span class="hs-identifier hs-var">Lam</span></a></span><span> </span><span class="annot"><span class="annottext">a
+</span><a href="#local-6989586621679474627"><span class="hs-identifier hs-var">loc</span></a></span><span> </span><span class="annot"><span class="annottext">Pattern' a i i
+</span><a href="#local-6989586621679474690"><span class="hs-identifier hs-var">pat</span></a></span><span> </span><span class="annot"><span class="annottext">Term' a i
+</span><a href="#local-6989586621679474688"><span class="hs-identifier hs-var">v'</span></a></span><span class="hs-special">)</span><span> </span><span class="hs-special">(</span><span class="annot"><span class="annottext">VarIdent
+</span><a href="#local-6989586621679474681"><span class="hs-identifier hs-var">name</span></a></span><span> </span><span class="annot"><span class="annottext">VarIdent -&gt; [VarIdent] -&gt; [VarIdent]
+forall a. a -&gt; [a] -&gt; [a]
+</span><span class="hs-glyph hs-var">:</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474689"><span class="hs-identifier hs-var">names</span></a></span><span class="hs-special">)</span><span>
+</span><span id="line-93"></span><span>
+</span><span id="line-94"></span><span class="hs-comment">-- | Check a declared @over@ clause against the parameters actually kept.</span><span>
+</span><span id="line-95"></span><span class="hs-comment">--</span><span>
+</span><span id="line-96"></span><span class="hs-comment">-- The clause is optional, and it never changes what is defined: the computed</span><span>
+</span><span id="line-97"></span><span class="hs-comment">-- list is authoritative either way, so an accepted clause is one that agrees</span><span>
+</span><span id="line-98"></span><span class="hs-comment">-- with it. Both directions are reported, since listing a parameter that is not</span><span>
+</span><span id="line-99"></span><span class="hs-comment">-- used is as much a mistake in the documentation as omitting one that is.</span><span>
+</span><span id="line-100"></span><span class="hs-comment">--</span><span>
+</span><span id="line-101"></span><span class="hs-comment">-- It is spelled @over@ rather than @uses@ because rzk has a @uses@ clause that</span><span>
+</span><span id="line-102"></span><span class="hs-comment">-- is a different thing: mandatory, and listing the implicit assumptions of a</span><span>
+</span><span id="line-103"></span><span class="hs-comment">-- definition rather than the parameters of its module.</span><span>
+</span><span id="line-104"></span><span class="annot"><a href="Language.MLTT.Telescope.html#checkDischarge"><span class="hs-identifier hs-type">checkDischarge</span></a></span><span> </span><span class="hs-glyph">::</span><span> </span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#Discharge"><span class="hs-identifier hs-type">Raw.Discharge</span></a></span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="hs-special">[</span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#VarIdent"><span class="hs-identifier hs-type">Raw.VarIdent</span></a></span><span class="hs-special">]</span><span> </span><span class="hs-glyph">-&gt;</span><span> </span><span class="annot"><span class="hs-identifier hs-type">Either</span></span><span> </span><span class="annot"><span class="hs-identifier hs-type">String</span></span><span> </span><span class="hs-special">(</span><span class="hs-special">)</span><span>
+</span><span id="line-105"></span><span id="checkDischarge"><span class="annot"><span class="annottext">checkDischarge :: Discharge -&gt; [VarIdent] -&gt; Either String ()
+</span><a href="Language.MLTT.Telescope.html#checkDischarge"><span class="hs-identifier hs-var hs-var">checkDischarge</span></a></span></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#NoDischarge"><span class="hs-identifier hs-type">Raw.NoDischarge</span></a></span><span> </span><span id="local-6989586621679474695"><span class="annot"><span class="annottext">BNFC'Position
+</span><a href="#local-6989586621679474695"><span class="hs-identifier hs-var">_loc</span></a></span></span><span class="hs-special">)</span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><span class="hs-identifier">_</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">() -&gt; Either String ()
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="hs-special">)</span><span>
+</span><span id="line-106"></span><span class="annot"><a href="Language.MLTT.Telescope.html#checkDischarge"><span class="hs-identifier hs-var">checkDischarge</span></a></span><span> </span><span class="hs-special">(</span><span class="annot"><a href="Language.MLTT.Syntax.Abs.html#DischargeOver"><span class="hs-identifier hs-type">Raw.DischargeOver</span></a></span><span> </span><span id="local-6989586621679474697"><span class="annot"><span class="annottext">BNFC'Position
+</span><a href="#local-6989586621679474697"><span class="hs-identifier hs-var">_loc</span></a></span></span><span> </span><span id="local-6989586621679474698"><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474698"><span class="hs-identifier hs-var">declared</span></a></span></span><span class="hs-special">)</span><span> </span><span id="local-6989586621679474699"><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474699"><span class="hs-identifier hs-var">over</span></a></span></span><span>
+</span><span id="line-107"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; [VarIdent]
+forall a. Ord a =&gt; [a] -&gt; [a]
+</span><span class="hs-identifier hs-var">sort</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474698"><span class="hs-identifier hs-var">declared</span></a></span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; [VarIdent] -&gt; Bool
+forall a. Eq a =&gt; a -&gt; a -&gt; Bool
+</span><span class="hs-operator hs-var">==</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; [VarIdent]
+forall a. Ord a =&gt; [a] -&gt; [a]
+</span><span class="hs-identifier hs-var">sort</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474699"><span class="hs-identifier hs-var">over</span></a></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">() -&gt; Either String ()
+forall a b. b -&gt; Either a b
+</span><span class="hs-identifier hs-var">Right</span></span><span> </span><span class="hs-special">(</span><span class="hs-special">)</span><span>
+</span><span id="line-108"></span><span>  </span><span class="hs-glyph">|</span><span> </span><span class="annot"><span class="annottext">Bool
+</span><span class="hs-identifier hs-var">otherwise</span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">String -&gt; Either String ()
+forall a b. a -&gt; Either a b
+</span><span class="hs-identifier hs-var">Left</span></span><span> </span><span class="annot"><span class="annottext">(String -&gt; Either String ()) -&gt; String -&gt; Either String ()
+forall a b. (a -&gt; b) -&gt; a -&gt; b
+</span><span class="hs-operator hs-var">$</span></span><span> </span><span class="annot"><span class="annottext">[String] -&gt; String
+</span><span class="hs-identifier hs-var">unlines</span></span><span>
+</span><span id="line-109"></span><span>      </span><span class="hs-special">[</span><span> </span><span class="annot"><span class="annottext">String
+</span><span class="hs-string">&quot;declared: over (&quot;</span></span><span> </span><span class="annot"><span class="annottext">String -&gt; String -&gt; String
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; String
+</span><a href="#local-6989586621679474701"><span class="hs-identifier hs-var">render</span></a></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474698"><span class="hs-identifier hs-var">declared</span></a></span><span> </span><span class="annot"><span class="annottext">String -&gt; String -&gt; String
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">String
+</span><span class="hs-string">&quot;)&quot;</span></span><span>
+</span><span id="line-110"></span><span>      </span><span class="hs-special">,</span><span> </span><span class="annot"><span class="annottext">String
+</span><span class="hs-string">&quot;  actual: over (&quot;</span></span><span> </span><span class="annot"><span class="annottext">String -&gt; String -&gt; String
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">[VarIdent] -&gt; String
+</span><a href="#local-6989586621679474701"><span class="hs-identifier hs-var">render</span></a></span><span> </span><span class="annot"><span class="annottext">[VarIdent]
+</span><a href="#local-6989586621679474699"><span class="hs-identifier hs-var">over</span></a></span><span> </span><span class="annot"><span class="annottext">String -&gt; String -&gt; String
+forall a. Semigroup a =&gt; a -&gt; a -&gt; a
+</span><span class="hs-operator hs-var">&lt;&gt;</span></span><span> </span><span class="annot"><span class="annottext">String
+</span><span class="hs-string">&quot;)&quot;</span></span><span> </span><span class="hs-special">]</span><span>
+</span><span id="line-111"></span><span>  </span><span class="hs-keyword">where</span><span>
+</span><span id="line-112"></span><span>    </span><span class="hs-comment">-- The clause may be written in any order; the report gives telescope order.</span><span>
+</span><span id="line-113"></span><span>    </span><span id="local-6989586621679474701"><span class="annot"><span class="annottext">render :: [VarIdent] -&gt; String
+</span><a href="#local-6989586621679474701"><span class="hs-identifier hs-var hs-var">render</span></a></span></span><span> </span><span class="hs-glyph">=</span><span> </span><span class="annot"><span class="annottext">String -&gt; [String] -&gt; String
+forall a. [a] -&gt; [[a]] -&gt; [a]
+</span><span class="hs-identifier hs-var">intercalate</span></span><span> </span><span class="annot"><span class="annottext">String
+</span><span class="hs-string">&quot;, &quot;</span></span><span> </span><span class="annot"><span class="annottext">([String] -&gt; String)
+-&gt; ([VarIdent] -&gt; [String]) -&gt; [VarIdent] -&gt; String
+forall b c a. (b -&gt; c) -&gt; (a -&gt; b) -&gt; a -&gt; c
+</span><span class="hs-operator hs-var">.</span></span><span> </span><span class="annot"><span class="annottext">(VarIdent -&gt; String) -&gt; [VarIdent] -&gt; [String]
+forall a b. (a -&gt; b) -&gt; [a] -&gt; [b]
+</span><span class="hs-identifier hs-var">map</span></span><span> </span><span class="annot"><span class="annottext">VarIdent -&gt; String
+</span><a href="Language.MLTT.Resolve.html#prettyVarIdent"><span class="hs-identifier hs-var">prettyVarIdent</span></a></span><span>
+</span><span id="line-114"></span></pre></body></html>
