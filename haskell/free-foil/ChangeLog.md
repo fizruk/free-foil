@@ -41,6 +41,7 @@ Fixes:
 
 New:
 
+- `relocateTerm` checks references against the current declaration prefix and tracks local binders under each abstraction. A missing table entry can no longer pass as an unchanged free name in this operation.
 - `Control.Monad.Free.Foil.Relocation` checks a reservation and resolves stored references in declaration order. Advance with `withNext` or introduce a mutually visible group with `withGroup`.
 - `Control.Monad.Foil.Link` lets workers share one opening of a base environment. Only units from that opening can be linked. Each language supplies the rules for checking inputs and merging results.
 - `Ref unit slot` in `Control.Monad.Free.Foil.Artifact` identifies a declaration by its checked unit and slot. Use it with `termSpellings` and `constantRelocation` when several declarations have the same display name.

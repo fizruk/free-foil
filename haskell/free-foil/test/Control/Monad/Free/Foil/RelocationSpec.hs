@@ -8,6 +8,7 @@ import           Test.Hspec
 
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks          (extWithinRanges)
+import           Control.Monad.Free.Foil           (AST (..), ScopedAST (..))
 import           Control.Monad.Free.Foil.Artifact
 import           Control.Monad.Free.Foil.Relocation
 
@@ -16,6 +17,13 @@ stored = StoredLayout (NameRange (-4) (-3)) (NameRange 0 2)
 
 at :: Prefix n -> RawName -> Either Problem RawName
 at p i = nameId <$> resolve p i
+
+type Term = AST NameBinder Either
+
+readId :: Term n -> Int
+readId (Var x) = nameId x
+readId (Node (Left (ScopedAST _ body))) = readId body
+readId (Node (Right body)) = readId body
 
 spec :: Spec
 spec = do
@@ -73,3 +81,39 @@ spec = do
       withFresh emptyScope $ \x ->
         (() <$ plan (extendScope x emptyScope) stored 2 target table (Map.singleton "p" (nameOf x)))
           `shouldBe` Left (ConstantAmongLocals "p" 0)
+
+  describe "relocating terms" $ do
+    let old = NameRange (-4) (-4)
+        one = StoredLayout old (NameRange 0 0)
+        refs = Map.singleton (-4) "x"
+        load target table = initial <$> plan emptyScope one 1 target table Map.empty
+    forM_ [old, NameRange (-2) (-2)] $ \target ->
+      it ("rejects a forward reference under a binder before loading at " <> show target) $
+        withFreshIn old emptyScope $ \x ->
+          withFresh (extendScope x emptyScope) $ \y -> do
+            Right p <- pure (load target refs)
+            let body = Node (Left (ScopedAST y (Var (sink (nameOf x)))))
+                readAt :: Prefix n -> Either Problem Int
+                readAt q = readId <$> relocateTerm q body
+            readAt p `shouldBe` Left (NotYet (-4))
+            withNext p (\_ _ next -> readAt next)
+              `shouldBe` Right (Right (nameRangeLo target))
+
+    it "distinguishes a bound local from the same id outside its binder" $
+      withFresh emptyScope $ \b -> do
+        Right p <- pure (load old refs)
+        let x = Var (nameOf b)
+        fmap readId (relocateTerm p (Node (Left (ScopedAST b x)))) `shouldBe` Right 0
+        fmap readId (relocateTerm p x) `shouldBe` Left (Unknown 0)
+
+    it "rejects a binder outside the recorded local interval" $
+      withFreshIn (NameRange 1 1) emptyScope $ \b -> do
+        Right p <- pure (load old refs)
+        let term = Node (Left (ScopedAST b (Var (nameOf b))))
+        fmap readId (relocateTerm p term) `shouldBe` Left (LocalOutsideRange 1)
+
+    it "requires a reference table entry even for an allocated slot" $
+      withFreshIn old emptyScope $ \x -> do
+        Right p <- pure (load old (Map.empty :: Map.Map Int String))
+        withNext p (\_ _ next -> readId <$> relocateTerm next (Var (nameOf x)))
+          `shouldBe` Right (Left (Unknown (-4)))
