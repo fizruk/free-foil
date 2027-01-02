@@ -8,36 +8,26 @@
 -- "Control.Monad.Free.Foil.Artifact"; what remains here is the artifact
 -- record, its envelope, and the driver logic.
 --
--- A raw name of a /constant/ is a registry artefact. The artifact therefore
--- records the constants' qualified spellings, and loading judges them once,
--- at the artifact level ('constantRelocation'). In the usual case every
--- constant already means here what it meant at check time, and the terms
--- are used exactly as decoded; no term is walked at all. Where the registry
--- moved, one total relocation pass touches the references. A loaded module
--- is an ordinary 'CheckedModule': it links, and further modules check
--- against it, exactly as if it had just been checked.
+-- Plan the reservation and resolve imports before replay. Check each
+-- declaration's type and body against the current prefix, then introduce
+-- its binder. This also applies when all raw ids stay unchanged. A loaded
+-- module is an ordinary 'CheckedModule' and can be linked as usual.
 --
 -- What makes the cache valid is recorded alongside the terms:
 --
 -- * the name ranges at check time: the actual names of the module's own
 --   constants, and of its locals. These are ranges rather than a stripe
 --   index, so the artifact does not depend on the loading build's stripe
---   policy. A run whose registry agrees reconstructs the very same raw
---   names, and one whose registry moved the reservation still loads, with
---   the names landing where the new range says. Moreover, the no-overlap
---   assumption the verbatim terms rest on is checked from the recorded
---   ranges, never from the terms;
+--   policy. The destination must avoid the recorded local names.
+--   The loader checks local binders against that interval.
 -- * the content hash of each import at check time, so a changed dependency
 --   is detected and the artifact rejected rather than linked stale.
 --
--- __Loading trusts the artifact's terms__: nothing is re-checked. This
--- covers the typing, and equally the locals and their scoping. What is
--- judged is the constants' boundary, and it is judged from the spelling
--- table alone, not from the terms. Integrity comes from the hash chain,
--- and the hash is 'contentHash', a plain FNV-1a over the stored content:
--- collision resistance enough for a build cache, not for an adversary.
+-- The loader trusts the checked types, definitions and dependency keys.
+-- Relocation checks reference availability, including under local binders.
+-- It does not typecheck terms or authenticate the cache.
 --
--- Terms are stored verbatim ('encodeTerm'). The name layout's sign
+-- Terms are stored verbatim ('storeTerm'). The name layout's sign
 -- invariant is what makes the raw ids meaningful: a negative name is an
 -- interned constant, resolved by spelling on load, and a non-negative one
 -- is a local, canonical by elaboration. Nothing is parsed on load, no
@@ -63,6 +53,7 @@ import           Control.Monad             (unless)
 import qualified Control.Monad.Foil        as Foil
 import           Control.Monad.Free.Foil.Artifact hiding (ArtifactError)
 import qualified Control.Monad.Free.Foil.Artifact as Stored
+import qualified Control.Monad.Free.Foil.Relocation as R
 import           Control.Monad.Free.Foil.Binary ()
 import qualified Control.Monad.Foil.Blocks as Blocks
 import           Data.Binary               (Binary (..))
@@ -81,7 +72,6 @@ import qualified Data.Set                  as Set
 
 import           Language.MLTT.Eval        (Def (..))
 import           Language.MLTT.Impl
-import           Language.MLTT.Impl.Generated
 import           Language.MLTT.Resolve     (Visibility (..), prettyVarIdent)
 import qualified Language.MLTT.Syntax.Abs  as Raw
 import           Language.MLTT.Typecheck   (Ctx (..), extend)
@@ -92,12 +82,8 @@ import           Language.MLTT.Typecheck   (Ctx (..), extend)
 data ModuleArtifact = ModuleArtifact
   { artifactModule  :: Raw.VarIdent  -- ^ The module's qualified name.
   , artifactLayout  :: StoredLayout
-      -- ^ The actual names of the module's own constants and of its
-      -- locals. Thus the artifact depends neither on the loading build's
-      -- stripe policy nor on the writer's reservation size, and it loads
-      -- anywhere its names actually fit; the no-overlap assumption the
-      -- verbatim terms rest on is a checkable fact of the artifact, and
-      -- the check is tight.
+      -- ^ The stored ranges of constants and locals. Loading can move
+      -- the constants to a fresh reservation disjoint from the locals.
   , artifactSource  :: ContentHash   -- ^ Of the module's printed source:
                                      -- what an incremental rebuild compares.
   , artifactImports :: [(Raw.VarIdent, ContentHash)]
@@ -302,13 +288,11 @@ loadArtifact hashes range env artifact = do
   -- source checker, so check the qualified spellings before replay.
   checkNames Set.empty (artifactDecls artifact)
   mapM_ checkImport (artifactImports artifact)
-  unless (artifactFits env artifact range) $
-    Left (located "destination range is occupied or too small")
-  relocation <-
-    either (Left . located . renderArtifactError) Right $
-      constantRelocation (artifactLayout artifact) range
-                         (artifactSpellings artifact) (envDeclared env')
-  go relocation (Blocks.beginBlock range) env' (artifactDecls artifact)
+  let decls = artifactDecls artifact
+  reservation <- either (Left . located . renderArtifactError) Right $
+    R.plan (ctxScope (envCtx env)) (artifactLayout artifact) (length decls)
+           range (artifactSpellings artifact) (envDeclared env')
+  go (R.initial reservation) (Blocks.extWithinRefl range) env' decls
   where
     checkNames _ [] = Right ()
     checkNames seen (d : ds)
@@ -338,41 +322,35 @@ loadArtifact hashes range env artifact = do
       , envClosedOver = Map.empty
       }
 
-    go :: forall old n. Foil.DExt c n
-       => Maybe (Foil.NameMap old (Foil.Name c))
-       -> Blocks.Block c n -> Env n -> [ArtifactDecl] -> Either ArtifactError (CheckedModule c)
-    go _ block envN [] =
+    go :: forall n. Foil.DExt c n
+       => R.Prefix n -> Blocks.ExtWithin c n -> Env n -> [ArtifactDecl]
+       -> Either ArtifactError (CheckedModule c)
+    go _ ext envN [] =
       let name = artifactModule artifact
           loaded = (finishModule name envN)
             { envHashes = Map.insert name (artifactHash artifact) (envHashes envN) }
-       in Right (CheckedModule (Blocks.blockExt block) loaded [])
-    go relocation block envN (d : ds) = do
-      ty    <- loadTerm relocation (adType d)
-      value <- loadTerm relocation (adValue d)
-      either (Left . located . allocationError (adSpelling d)) id $
-        Blocks.withFreshInBlock block (ctxScope (envCtx envN)) $ \fresh block' ->
+       in Right (CheckedModule ext loaded [])
+    go prefix ext envN (d : ds) = do
+      let name = adSpelling d
+          failure :: R.Problem -> Either ArtifactError a
+          failure err = Left (located (prettyVarIdent name <> ": " <> problem err))
+          loadTerm bytes = do
+            term <- either (Left . located . renderArtifactError) Right (decodeStored bytes)
+            either failure Right (R.relocateTerm prefix term)
+      ty <- loadTerm (adType d)
+      value <- loadTerm (adValue d)
+      either failure id $
+        R.withNext prefix $ \fresh step next ->
           let binder = Foil.binderOf fresh
               ctx' = extend (envCtx envN) binder ty (Just value)
-              envN' = extendEnv ctx' binder (adSpelling d) (adVisibility d) envN
-           in go relocation block' envN' ds
+              envN' = extendEnv ctx' binder name (adVisibility d) envN
+           in go next (Blocks.composeExtWithin ext step) envN' ds
 
-    -- The stored term is the checked (hence desugared) one. On the fast
-    -- path it is used exactly as decoded, the phantom index being taken to
-    -- be the caller's. Where the registry moved, the term decodes
-    -- at the map's own phantom, relocates into the base world, and sinks to
-    -- the scope at hand.
-    loadTerm :: forall old m. Foil.DExt c m
-             => Maybe (Foil.NameMap old (Foil.Name c)) -> StoredTerm
-             -> Either ArtifactError (Term m)
-    loadTerm relocation stored = case relocation of
-      Nothing -> decode stored
-      Just moved -> do
-        t <- decode stored
-        pure (Foil.sink (relocateConstants moved t))
-      where
-        decode :: forall o. StoredTerm -> Either ArtifactError (Term o)
-        decode =
-          either (Left . located . renderArtifactError) Right . decodeStored
+    problem = \case
+      R.NotYet i -> "forward reference to " <> show i
+      R.Unknown i -> "unknown reference " <> show i
+      R.LocalOutsideRange i -> "binder outside the locals range: " <> show i
+      R.InvalidGroupSize k -> "invalid declaration group size: " <> show k
 
 -- | Load a module from its artifact into the environment of an already
 -- loaded (or checked) unit, composing the evidence: the load-side mirror of
