@@ -12,6 +12,7 @@
 -- would still unwrap the newtypes and succeed.
 module Control.Monad.Foil.RolesSpec (spec) where
 
+import           Control.Exception         (TypeError, evaluate)
 import           Data.Coerce               (coerce)
 import           Data.Foldable             (toList)
 import           Data.Monoid               (Sum (..))
@@ -21,6 +22,9 @@ import           Test.ShouldNotTypecheck   (shouldNotTypecheck)
 import           Control.Monad.Foil
 import           Control.Monad.Foil.Blocks
 import qualified Control.Monad.Foil.Link as L
+import           Control.Monad.Free.Foil.Artifact (StoredLayout (..))
+import qualified Control.Monad.Free.Foil.Relocation as P
+import qualified Data.Map as Map
 import           Control.Monad.Foil.Restriction (Target)
 import           Control.Monad.Foil.Telescope (Telescope (..), Thinned, thin)
 import qualified Control.Monad.Foil.Regions as R
@@ -111,8 +115,23 @@ sunkVia _ = sink
 sunk1Via :: (Functor f, Sinkable e, DExt n l) => NameBinder n l -> f (e n) -> f (e l)
 sunk1Via _ = sink1
 
+escapePrefix :: Distinct n => P.Plan n -> Either P.Problem (Name n)
+escapePrefix p = do
+  result <- P.withNext (P.initial p) $ \_ _ one -> P.resolve one (-4)
+  result
+
 spec :: Spec
 spec = do
+  describe "relocation prefixes" $ do
+    it "rejects a change of scope on a plan or prefix" $ do
+      rejected (coerce :: P.Plan n -> P.Plan l)
+      rejected (coerce :: P.Prefix n -> P.Prefix l)
+    it "cannot return a later name in the initial scope" $ do
+      let stored = StoredLayout (NameRange (-4) (-4)) (NameRange 0 0)
+      Right p <- pure (P.plan emptyScope stored 1 (NameRange (-2) (-2))
+                         (Map.singleton (-4) "x") Map.empty)
+      evaluate (escapePrefix p) `shouldThrow` (const True :: TypeError -> Bool)
+
   describe "linking requires one opening" $ do
     it "rejects a change of opening on a base" $
       rejected (coerce :: L.Base w c i f p -> L.Base v c i f p)
