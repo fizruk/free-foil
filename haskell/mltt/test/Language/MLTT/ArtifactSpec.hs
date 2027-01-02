@@ -8,6 +8,7 @@
 -- and check a client on top.
 module Language.MLTT.ArtifactSpec (spec) where
 
+import           Control.Monad                (forM_)
 import           Control.Monad.Foil.Registry (StripeIndex (..))
 import qualified Control.Monad.Foil           as Foil
 import           Control.Monad.Free.Foil.Artifact (storedConstants)
@@ -134,6 +135,25 @@ spec = do
             Right _  -> expectationFailure "decoded a version 2 artifact"
 
   describe "loading" $ do
+    let src = sourceLines ["module M", "def x : 𝟙 := tt", "def y : 𝟙 := x", "def z : 𝟙 := y"]
+        chain = artifactsOf [oneModule src] Map.! "M"
+        firstId = Foil.nameRangeLo (storedConstants (artifactLayout chain))
+        load i = fmap (const ()) . loadArtifact Map.empty (stripeRange (StripeIndex i)) emptyEnv
+    forM_ [0, 7] $ \i -> do
+      it ("rejects a later declaration in a body at stripe " <> show i) $ do
+        [x,y,z] <- pure (artifactDecls chain)
+        let bad = chain { artifactDecls = [x { adValue = adValue z }, y, z] }
+        load i bad `shouldBe` Left ("artifact for M: x: forward reference to " <> show (firstId + 1))
+      it ("checks a type before introducing its own name at stripe " <> show i) $ do
+        [x,y,z] <- pure (artifactDecls chain)
+        let bad = chain { artifactDecls = [x { adType = adValue y }, y, z] }
+        load i bad `shouldBe` Left ("artifact for M: x: forward reference to " <> show firstId)
+      it ("rejects a missing reference table entry at stripe " <> show i) $ do
+        let bad = chain { artifactSpellings = Map.delete firstId (artifactSpellings chain) }
+        load i bad `shouldBe` Left ("artifact for M: y: unknown reference " <> show firstId)
+      it ("loads earlier declarations at stripe " <> show i) $
+        load i chain `shouldBe` Right ()
+
     it "rejects a cached module with a duplicate declaration" $ do
       let p = oneModule (sourceLines ["module P", "def x : 𝟙 := tt", "private def y : 𝟙 := tt"])
           original = artifactsOf [p] Map.! "P"
